@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>2026-11-28 detail</title>
+<script src="plotly-2.35.2.min.js"></script>
+<style>
+:root { --bg:#f6f4ef; --card:#fffdf8; --ink:#1c1916; --muted:#6b645c; --line:#ddd4c6;
+  --accent:#0f6b5c; --warn:#9a3412; --hi:#fff3d6;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --sans: "IBM Plex Sans","Noto Sans SC","PingFang SC",sans-serif; }
+* { box-sizing:border-box; }
+body { margin:0; background:linear-gradient(180deg,#efe8dc 0%,var(--bg) 240px); color:var(--ink); font:14px/1.5 var(--sans); }
+main { max-width:1320px; margin:0 auto; padding:24px 18px 64px; }
+h1 { font-size:1.5rem; margin:0 0 4px; }
+h2 { font-size:1.1rem; margin:26px 0 10px; border-bottom:1px solid var(--line); padding-bottom:6px; }
+.sub { color:var(--muted); margin:0 0 12px; }
+.bar { position:sticky; top:0; z-index:5; background:var(--bg); padding:10px 0; border-bottom:1px solid var(--line); display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
+select { font:14px var(--mono); padding:6px 8px; border-radius:8px; border:1px solid var(--line); background:var(--card); min-width:420px; }
+.cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:8px; margin:12px 0; }
+.card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 12px; }
+.card b { display:block; font-size:1.15rem; color:var(--accent); }
+.card span { color:var(--muted); font-size:0.8rem; }
+table { width:100%; border-collapse:collapse; font-size:12.5px; background:var(--card); }
+th,td { border:1px solid var(--line); padding:5px 7px; text-align:right; white-space:nowrap; }
+th:first-child,td:first-child { text-align:left; }
+th { background:#efe7da; }
+tr.sel { background:var(--hi); }
+tr.click { cursor:pointer; }
+.bad { background:#fde8dc; color:var(--warn); font-weight:600; }
+.good { background:#d8f3e7; color:var(--accent); font-weight:600; }
+.scroll { overflow:auto; border:1px solid var(--line); border-radius:10px; }
+.grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(310px,1fr)); gap:8px; }
+.plot { background:var(--card); border:1px solid var(--line); border-radius:8px; height:220px; }
+.plot.tall { height:520px; }
+.plot.mid { height:300px; }
+.three { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+@media (max-width:900px) { .three { grid-template-columns:1fr; } select { min-width:0; width:100%; } }
+.note { color:var(--muted); font-size:12px; }
+code { font-family:var(--mono); font-size:0.92em; }
+</style>
+</head>
+<body>
+<main>
+<h1>2026-11-28 detail</h1>
+<p class="sub">速度 · 精度 · 稳定性 · 每个 action 期望/实际曲线 · 左右夹爪 EE 3D 轨迹（URDF FK）。生成于 2026-11-28 13:00。</p>
+
+<h2>全部轮次</h2>
+<div class="scroll"><table id="all"></table></div>
+<p class="note">点击行或用下拉框切换。找球=松→夹，搬运=夹→放，周期=松→松（p50，秒）；lag ms；轮廓/合爪 EE mm。</p>
+
+<div class="bar"><b>当前轮次</b><select id="sel"></select><span id="status" class="note"></span></div>
+
+<div id="cards" class="cards"></div>
+
+<h2>1. 速度</h2>
+<div class="scroll"><table id="speed"></table></div>
+<h3>逐球</h3>
+<div class="scroll"><table id="balls"></table></div>
+
+<h2>2. 精度</h2>
+<div class="scroll"><table id="acc"></table></div>
+<h3>各阶段 EE</h3>
+<div class="scroll"><table id="phase"></table></div>
+
+<h2>3. 稳定性</h2>
+<div class="scroll"><table id="stab"></table></div>
+
+<h2>4. 每个 action：期望 vs 实际</h2>
+<p class="note">灰虚线=期望（reference，策略插值后）· 蓝=下发（command，tracker 后）· 橙=实测（measured）· 绿/红竖线=合爪/松爪。单位 rad（夹爪为原始量纲，实测与指令量纲可能不同）。</p>
+<div id="joints" class="grid"></div>
+
+<h2>5. EE 位置：期望 vs 实际（FK）</h2>
+<p class="note">右臂为主操作臂。误差 = |实测 EE − 期望 EE|（mm）。</p>
+<div id="eeR" class="grid"></div>
+<div id="eeL" class="grid" style="margin-top:8px"></div>
+
+<h2>6. 左右夹爪 3D 轨迹</h2>
+<p class="note">实线=实测（按阶段着色：找球/夹取/搬运/放球）· 虚线=期望 · ▲合爪 ▼松爪。可拖动旋转、滚轮缩放。</p>
+<div class="three"><div id="p3R" class="plot tall"></div><div id="p3L" class="plot tall"></div></div>
+</main>
+
+<script>
+const MANIFEST = [{"run": "20261128-121412-4e697c-Murdf05g_k10", "tag": "Murdf05g_k10", "kappa": 1.0, "tracker": "lead", "n": 2, "bpm": 3.48804379986179, "first": 1.0, "seek": 13.40000536023581, "carry": 2.3200009280408267, "cycle": 16.640006656292826, "lag": 45.877419532295875, "contour": 8.781302055405156, "grip": 4.152207940967421, "empty": 0, "trace": "完整"}, {"run": "20261128-121613-f30ad2-Murdf05g_k10", "tag": "Murdf05g_k10", "kappa": 1.0, "tracker": "lead", "n": 7, "bpm": 11.650059292912946, "first": 1.0, "seek": 2.6252677498519006, "carry": 1.4101438199204495, "cycle": 4.000407999774325, "lag": 47.33516305041527, "contour": 9.839090376074818, "grip": 4.521505588505561, "empty": 0, "trace": "完整"}, {"run": "20261128-121847-cb51fd-Murdf05g_k10_002", "tag": "Murdf05g_k10_002", "kappa": 1.0, "tracker": "lead", "n": 11, "bpm": 7.333463714577288, "first": 1.0, "seek": 2.4264598500531065, "carry": 1.5809511600346013, "cycle": 4.072450140089131, "lag": 46.62284332972642, "contour": 8.82402358402547, "grip": 3.939784888021819, "empty": 0, "trace": "完整"}, {"run": "20261128-122951-bff733-Murdf05g_k10_grip", "tag": "Murdf05g_k10_grip", "kappa": 1.0, "tracker": "lead", "n": 3, "bpm": 8.63860585147656, "first": 1.0, "seek": 2.0050046115861733, "carry": 1.730003979074354, "cycle": 3.610008303155155, "lag": 47.308072754233685, "contour": 11.106421612757313, "grip": 3.2031240589371697, "empty": 0, "trace": "完整"}, {"run": "20261128-123320-92fc72-Murdf05g_k10_grip2", "tag": "Murdf05g_k10_grip2", "kappa": 1.0, "tracker": "lead", "n": 7, "bpm": 7.921627165715038, "first": 1.0, "seek": 2.937352989638839, "carry": 1.291034193061023, "cycle": 4.2133751571991525, "lag": 49.18651927902087, "contour": 10.227936005355343, "grip": 4.310091195606443, "empty": 0, "trace": "完整"}, {"run": "20261128-123638-cc4f54-Murdf05g_k10_grip3", "tag": "Murdf05g_k10_grip3", "kappa": 1.0, "tracker": "lead", "n": 6, "bpm": 11.388732066733592, "first": 1.0, "seek": 2.6400044881302165, "carry": 1.5250025925752198, "cycle": 3.680006256181514, "lag": 49.51252904491662, "contour": 8.751296198771843, "grip": 4.08357191693147, "empty": 42, "trace": "完整"}, {"run": "20261128-123814-6947c9-Murdf05g_k10_grip3", "tag": "Murdf05g_k10_grip3", "kappa": 1.0, "tracker": "lead", "n": 4, "bpm": 10.812388263253501, "first": 1.0, "seek": 2.370004029116899, "carry": 1.455002473571767, "cycle": 3.640006188179541, "lag": 47.487006641112295, "contour": 10.459290334508664, "grip": 3.5109039811530653, "empty": 0, "trace": "完整"}, {"run": "20261128-124146-4de80b-Murdf05g_k10_grip3_001", "tag": "Murdf05g_k10_grip3_001", "kappa": 1.0, "tracker": "lead", "n": 5, "bpm": 8.051717295620989, "first": 0.8, "seek": 2.285004341400054, "carry": 1.8500035149190808, "cycle": 4.140007865818916, "lag": 47.80871454870734, "contour": 8.87544091993006, "grip": 2.3108409898486806, "empty": 0, "trace": "完整"}];
+const PHASE_COLOR = {seek:"#2563eb", grasp:"#16a34a", carry:"#ea580c", place:"#9333ea"};
+const PHASE_CN = {seek:"找球", grasp:"夹取", carry:"搬运", place:"放球"};
+const f = (v, nd=2) => (v===null||v===undefined||Number.isNaN(v)) ? "—" : Number(v).toFixed(nd);
+const pc = (v) => (v===null||v===undefined) ? "—" : (100*v).toFixed(0)+"%";
+const cache = {};
+
+function tableHTML(head, rows) {
+  return "<thead><tr>"+head.map(h=>"<th>"+h+"</th>").join("")+"</tr></thead><tbody>"+
+    rows.map(r=>"<tr"+(r.cls?' class="'+r.cls+'"':"")+(r.attr||"")+">"+r.c.map(x=>{
+      if (x && typeof x==="object") return '<td class="'+(x.cls||"")+'">'+x.v+"</td>";
+      return "<td>"+x+"</td>";}).join("")+"</tr>").join("")+"</tbody>";
+}
+
+function renderAll(cur) {
+  const head = ["run","tag","tracker","κ","n","bpm","first","找球","搬运","周期","lag","轮廓","合爪","empty","trace"];
+  const rows = MANIFEST.map(r => ({
+    cls: "click"+(r.run===cur?" sel":""), attr: ' data-run="'+r.run+'"',
+    c: [r.run, r.tag||"", r.tracker||"", f(r.kappa,2), r.n??"—", f(r.bpm,1),
+        {v:pc(r.first), cls: r.first!=null && r.first<0.9 ? "bad":""},
+        f(r.seek), f(r.carry), f(r.cycle), f(r.lag,0), f(r.contour,1), f(r.grip,1),
+        {v:r.empty??"—", cls: r.empty>0?"bad":""},
+        {v:r.trace||"—", cls: r.trace==="残缺"?"bad":""}]}));
+  const el = document.getElementById("all");
+  el.innerHTML = tableHTML(head, rows);
+  el.querySelectorAll("tr.click").forEach(tr => tr.onclick = () => select(tr.dataset.run));
+}
+
+function dist(d) { return d && d.n ? [f(d.p50), f(d.mean), f(d.p90), f(d.min), f(d.max), d.n] : ["—","—","—","—","—","0"]; }
+
+function renderTables(D) {
+  const b = D.speed.balls||{}, c = D.accuracy.control||{}, s = D.stability||{};
+  const exp = D.experiment||{};
+  document.getElementById("cards").innerHTML = [
+    ["bpm", f(b.balls_per_min,1)], ["球数", b.n_balls??"—"], ["一次成功", pc(b.first_try)],
+    ["周期 p50", f(b.release_to_release_p50)+"s"], ["找球 p50", f(b.release_to_grasp_p50)+"s"],
+    ["搬运 p50", f(b.grasp_to_place_p50)+"s"], ["lag", f(c.lag_ref_p50_ms,0)+"ms"],
+    ["合爪 EE", f(c.grip_close_err_p50_mm,1)+"mm"],
+    ["κ / tracker", f(exp.kappa,2)+" / "+(exp.tracker||"—")],
+    ["trace", s.trace_state||"—"],
+  ].map(([k,v])=>'<div class="card"><b>'+v+"</b><span>"+k+"</span></div>").join("");
+
+  document.getElementById("speed").innerHTML = tableHTML(
+    ["阶段","p50","mean","p90","min","max","n"],
+    [{c:["找球（松→夹）", ...dist(D.speed.release_to_grasp)]},
+     {c:["搬运（夹→放）", ...dist(D.speed.grasp_to_place)]},
+     {c:["周期（松→松）", ...dist(D.speed.release_to_release)]}]);
+
+  const seekM = {};
+  (D.speed.seek_motion||[]).forEach(m => seekM[m.ball_i] = m);
+  const seeks = (D.speed.per_ball||[]).map(p=>p.release_to_grasp_s).filter(x=>x!=null);
+  const seekP50 = seeks.length ? seeks.slice().sort((a,b)=>a-b)[Math.floor(seeks.length/2)] : null;
+  document.getElementById("balls").innerHTML = tableHTML(
+    ["#","夹住 t","松开 t","搬运","找球","周期","尝试","找球慢速占比","找球停顿 s"],
+    (D.speed.per_ball||[]).map(p => { const m = seekM[p.i]||{}; return {c:[
+      p.i, f(p.t_grasp), f(p.t_release), f(p.grasp_to_place_s),
+      {v:f(p.release_to_grasp_s), cls: (seekP50 && p.release_to_grasp_s > 2*seekP50) ? "bad":""},
+      f(p.release_to_release_s),
+      {v:p.n_attempts, cls: p.n_attempts>1?"bad":""},
+      pc(m.slow_frac), f(m.dwell_s)]}; }));
+
+  document.getElementById("acc").innerHTML = tableHTML(
+    ["lag p50","lag p95","xcorr p50","EE 轮廓 p95","合爪 EE p50","找球限速 util p50/p95","搬运限速 util p50/p95"],
+    [{c:[f(c.lag_ref_p50_ms,0)+" ms", f(c.lag_ref_p95_ms,0)+" ms", f(c.xcorr_ref_p50_ms,0)+" ms",
+         f(c.ee_contour_ref_p95_mm,1)+" mm", f(c.grip_close_err_p50_mm,1)+" mm",
+         pc(c.seek_vel_util_p50)+" / "+pc(c.seek_vel_util_p95), pc(c.carry_vel_util_p50)+" / "+pc(c.carry_vel_util_p95)]}]);
+
+  const pe = D.accuracy.phases_ee||{};
+  document.getElementById("phase").innerHTML = tableHTML(
+    ["阶段","时间占比","EE 总误差 p95 mm","轮廓 p95 mm","lag p50 ms"],
+    ["seek","grasp","carry","place"].map(k => { const x = pe[k]||{}; return {c:[
+      PHASE_CN[k], pc(x.frac), f(x.ee_total_p95_mm,1), f(x.ee_contour_p95_mm,1), f(x.ee_lag_p50_ms,0)]}; }));
+
+  const tf = s.tracker_frac||{};
+  document.getElementById("stab").innerHTML = tableHTML(
+    ["empty","empty 占比","starved","drops","r2r p50/p95","servo p95","solve p50/p95","tracker 占比","|Δcmd| p95/max","trace"],
+    [{c:[{v:s.empty_cycles??"—", cls:s.empty_cycles>0?"bad":""}, pc(s.empty_frac), s.starved_events??"—", s.trace_drops??"—",
+         f(s.r2r_p50_ms,0)+" / "+f(s.r2r_p95_ms,0)+" ms", f(s.servo_tick_p95_ms,1)+" ms",
+         f(s.solve_p50_ms,2)+" / "+f(s.solve_p95_ms,2)+" ms",
+         Object.entries(tf).map(([k,v])=>k+" "+pc(v)).join(" · "),
+         {v:f(s.dcmd_p95_rad,3)+" / "+f(s.dcmd_max_rad,3)+(s.dcmd_max_t_s!=null?" @"+f(s.dcmd_max_t_s,1)+"s":""),
+          cls: s.dcmd_max_rad>0.1?"bad":""},
+         {v:(s.trace_state||"—")+" "+f(s.trace_dur_s,1)+"/"+(s.planned_dur_s??"—")+"s"+
+            (s.trace_leftovers&&s.trace_leftovers.length?" · "+s.trace_leftovers.join(","):""),
+          cls: s.trace_state==="残缺"?"bad":""}]}]);
+}
+
+function eventShapes(S) {
+  const sh = [];
+  (S.events||[]).forEach(e => {
+    if (e.t_grasp!=null) sh.push({type:"line", xref:"x", yref:"paper", x0:e.t_grasp, x1:e.t_grasp, y0:0, y1:1, line:{color:"#16a34a", width:1}});
+    if (e.t_release!=null) sh.push({type:"line", xref:"x", yref:"paper", x0:e.t_release, x1:e.t_release, y0:0, y1:1, line:{color:"#dc2626", width:1}});
+  });
+  return sh;
+}
+
+const LAYOUT = (title, extra) => Object.assign({
+  title:{text:title, font:{size:12}, x:0.02}, margin:{l:44,r:8,t:26,b:26},
+  showlegend:false, paper_bgcolor:"#fffdf8", plot_bgcolor:"#fffdf8",
+  xaxis:{tickfont:{size:9}}, yaxis:{tickfont:{size:9}},
+}, extra||{});
+const CFG = {displaylogo:false, responsive:true, modeBarButtonsToRemove:["lasso2d","select2d"]};
+
+function renderJoints(S) {
+  const host = document.getElementById("joints");
+  host.innerHTML = "";
+  const shapes = eventShapes(S);
+  const divs = [];
+  S.actions.forEach((a, k) => {
+    const div = document.createElement("div"); div.className = "plot"; host.appendChild(div); divs.push(div);
+    Plotly.newPlot(div, [
+      {x:S.t, y:a.ref, name:"期望", mode:"lines", line:{color:"#9ca3af", width:1.2, dash:"dot"}},
+      {x:S.t, y:a.cmd, name:"下发", mode:"lines", line:{color:"#2563eb", width:1}},
+      {x:S.t, y:a.meas, name:"实测", mode:"lines", line:{color:"#ea580c", width:1}},
+    ], LAYOUT(a.name+"  |ref−meas|p95="+f(a.ref_meas_p95,3)+" · |cmd−meas|p95="+f(a.track_p95,3), {shapes, showlegend:k===0, legend:{orientation:"h", y:1.18, font:{size:9}}}), CFG);
+  });
+  linkX(divs);
+}
+
+function linkX(divs) {
+  let busy = false;
+  divs.forEach(d => d.on("plotly_relayout", ev => {
+    if (busy) return;
+    const r0 = ev["xaxis.range[0]"], r1 = ev["xaxis.range[1]"], auto = ev["xaxis.autorange"];
+    if (r0===undefined && !auto) return;
+    busy = true;
+    const upd = auto ? {"xaxis.autorange":true} : {"xaxis.range":[r0, r1]};
+    Promise.all(divs.filter(o=>o!==d).map(o=>Plotly.relayout(o, upd))).then(()=>{busy=false;});
+  }));
+}
+
+function renderEE(S) {
+  ["R","L"].forEach(side => {
+    const host = document.getElementById("ee"+side);
+    host.innerHTML = "";
+    const E = S.ee && S.ee[side];
+    if (!E) { host.innerHTML = '<p class="note">FK 不可用（缺 URDF / urdf_fk）。</p>'; return; }
+    const shapes = eventShapes(S);
+    const divs = [];
+    ["x","y","z"].forEach((ax, k) => {
+      const div = document.createElement("div"); div.className = "plot"; host.appendChild(div); divs.push(div);
+      Plotly.newPlot(div, [
+        {x:S.t, y:E.ref[k], mode:"lines", line:{color:"#9ca3af", width:1.2, dash:"dot"}, name:"期望"},
+        {x:S.t, y:E.meas[k], mode:"lines", line:{color:"#ea580c", width:1}, name:"实测"},
+      ], LAYOUT((side==="R"?"右":"左")+"臂 EE "+ax+" (mm)", {shapes}), CFG);
+    });
+    const div = document.createElement("div"); div.className = "plot"; host.appendChild(div); divs.push(div);
+    Plotly.newPlot(div, [{x:S.t, y:E.err_mm, mode:"lines", line:{color:"#dc2626", width:1}}],
+      LAYOUT((side==="R"?"右":"左")+"臂 |EE 误差| mm  p50="+f(E.err_p50_mm,1)+" p95="+f(E.err_p95_mm,1), {shapes}), CFG);
+    linkX(divs);
+  });
+}
+
+function render3D(S) {
+  ["R","L"].forEach(side => {
+    const div = document.getElementById("p3"+side);
+    const E = S.ee && S.ee[side];
+    if (!E) { div.innerHTML = '<p class="note" style="padding:12px">FK 不可用。</p>'; return; }
+    const traces = [];
+    Object.keys(PHASE_COLOR).forEach(ph => {
+      const X=[],Y=[],Z=[];
+      for (let i=0;i<S.t.length;i++) {
+        const on = S.phase[i]===ph || (i>0 && S.phase[i-1]===ph);
+        X.push(on?E.meas[0][i]:null); Y.push(on?E.meas[1][i]:null); Z.push(on?E.meas[2][i]:null);
+      }
+      traces.push({type:"scatter3d", mode:"lines", x:X, y:Y, z:Z, name:"实测·"+PHASE_CN[ph], line:{color:PHASE_COLOR[ph], width:4}});
+    });
+    traces.push({type:"scatter3d", mode:"lines", x:E.ref[0], y:E.ref[1], z:E.ref[2], name:"期望", line:{color:"#9ca3af", width:2, dash:"dash"}});
+    const at = (tq) => { let i = S.t.findIndex(v=>v>=tq); return i<0 ? S.t.length-1 : i; };
+    ["t_grasp","t_release"].forEach((key, k) => {
+      const X=[],Y=[],Z=[],T=[];
+      (S.events||[]).forEach(e => { if (e[key]==null) return; const i = at(e[key]);
+        X.push(E.meas[0][i]); Y.push(E.meas[1][i]); Z.push(E.meas[2][i]); T.push("#"+e.i+" "+(k?"松":"夹")+" t="+f(e[key],1)); });
+      traces.push({type:"scatter3d", mode:"markers", x:X, y:Y, z:Z, text:T, hoverinfo:"text", name:k?"松爪":"合爪",
+        marker:{size:5, symbol:k?"diamond":"circle", color:k?"#dc2626":"#16a34a"}});
+    });
+    Plotly.newPlot(div, traces, {
+      title:{text:(side==="R"?"右":"左")+"夹爪 EE 3D 轨迹 (mm)", font:{size:13}},
+      margin:{l:0,r:0,t:30,b:0}, paper_bgcolor:"#fffdf8",
+      legend:{font:{size:10}, orientation:"h", y:-0.02},
+      scene:{aspectmode:"data", xaxis:{title:"x"}, yaxis:{title:"y"}, zaxis:{title:"z"}},
+    }, CFG);
+  });
+}
+
+function loadRun(run) {
+  if (cache[run]) return Promise.resolve(cache[run]);
+  if (window.__DETAIL_CACHE__ && window.__DETAIL_CACHE__[run]) {
+    cache[run] = window.__DETAIL_CACHE__[run];
+    return Promise.resolve(cache[run]);
+  }
+  const viaScript = () => new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = "runs/"+run+".js";
+    s.onload = () => {
+      const d = window.__DETAIL_CACHE__ && window.__DETAIL_CACHE__[run];
+      if (!d) { reject(new Error("empty "+run+".js")); return; }
+      cache[run] = d; resolve(d);
+    };
+    s.onerror = () => reject(new Error("script "+run+".js"));
+    document.head.appendChild(s);
+  });
+  if (location.protocol === "file:") return viaScript();
+  return fetch("runs/"+run+".json")
+    .then(r => { if (!r.ok) throw new Error("HTTP "+r.status); return r.json(); })
+    .then(d => { cache[run] = d; return d; })
+    .catch(() => viaScript());
+}
+
+async function select(run) {
+  document.getElementById("sel").value = run;
+  renderAll(run);
+  const st = document.getElementById("status");
+  st.textContent = "加载中…";
+  try {
+    const D = await loadRun(run);
+    renderTables(D);
+    renderJoints(D.series); renderEE(D.series); render3D(D.series);
+    st.textContent = "采样 "+f(D.series.hz,0)+" Hz · "+D.series.t.length+" 点";
+    history.replaceState(null, "", "#"+run);
+  } catch (e) { st.textContent = "加载失败: "+e; }
+}
+
+(function init() {
+  const sel = document.getElementById("sel");
+  sel.innerHTML = MANIFEST.map(r => '<option value="'+r.run+'">'+r.run+"  "+(r.tag||"")+"  κ"+f(r.kappa,2)+"  n="+(r.n??"—")+"</option>").join("");
+  sel.onchange = () => select(sel.value);
+  const want = location.hash.slice(1);
+  const pick = MANIFEST.find(r=>r.run===want) ? want : (MANIFEST.length ? MANIFEST[MANIFEST.length-1].run : null);
+  if (pick) select(pick); else renderAll(null);
+})();
+</script>
+</body>
+</html>

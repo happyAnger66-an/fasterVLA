@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>fasterVLA G2 日报 2026-11-27 · h7</title>
+<style>
+:root {
+  --bg:#f6f4ef; --card:#fffdf8; --ink:#1c1916; --muted:#6b645c;
+  --line:#ddd4c6; --accent:#0f6b5c; --warn:#9a3412; --hi:#fff3d6;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --sans: "IBM Plex Sans", "Noto Sans SC", "PingFang SC", sans-serif;
+}
+* { box-sizing:border-box; }
+body {
+  margin:0; background:linear-gradient(180deg,#efe8dc 0%, var(--bg) 240px);
+  color:var(--ink); font:15px/1.55 var(--sans);
+}
+main { max-width:1180px; margin:0 auto; padding:28px 18px 64px; }
+h1 { font-size:1.7rem; margin:0 0 6px; letter-spacing:-0.02em; }
+h3 { font-size:1rem; margin:18px 0 8px; }
+h2 { font-size:1.15rem; margin:28px 0 10px; border-bottom:1px solid var(--line); padding-bottom:6px; }
+.sub { color:var(--muted); margin:0 0 18px; }
+.cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:10px; margin:16px 0 8px; }
+.card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 14px; }
+.card b { display:block; font-size:1.2rem; color:var(--accent); }
+.card span { color:var(--muted); font-size:0.85rem; }
+.box { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin:10px 0; }
+.box.warn { border-color:#e7b6a0; background:#fff7f2; }
+.box.ok { border-color:#a7d4c8; background:#f2fbf8; }
+ul,ol { margin:8px 0 0 18px; padding:0; }
+li { margin:4px 0; }
+table { width:100%; border-collapse:collapse; font-size:12.5px; background:var(--card); }
+th, td { border:1px solid var(--line); padding:6px 7px; text-align:right; white-space:nowrap; }
+th:nth-child(1), td:nth-child(1),
+th:nth-child(2), td:nth-child(2) { text-align:left; }
+th { background:#efe7da; position:sticky; top:0; z-index:1; }
+tr.hi { background:var(--hi); }
+code { font-family:var(--mono); font-size:0.92em; }
+.scroll { overflow:auto; border:1px solid var(--line); border-radius:10px; }
+.footer { margin-top:28px; color:var(--muted); font-size:0.85rem; }
+.best { background:#d8f3e7; color:#0f6b5c; font-weight:600; }
+.worst { background:#fde8dc; color:#9a3412; font-weight:600; }
+.pill { display:inline-block; font-size:11px; padding:1px 7px; border-radius:999px; border:1px solid var(--line); color:var(--muted); margin-left:4px; }
+.pill.plan { background:#e7f5f0; border-color:#a7d4c8; color:var(--accent); }
+.daily-layout {
+  display: grid; grid-template-columns: 220px minmax(0, 1180px);
+  gap: 18px; max-width: 1420px; margin: 0 auto; padding: 28px 18px 64px; align-items: start;
+}
+.daily-layout > main { max-width: none; margin: 0; padding: 0; }
+.toc {
+  position: sticky; top: 16px; max-height: calc(100vh - 32px);
+  overflow: auto; background: var(--card); border: 1px solid var(--line);
+  border-radius: 10px; padding: 12px 10px 10px;
+}
+.toc-title { font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin: 0 8px 8px; font-weight: 600; }
+.toc-list { display: flex; flex-direction: column; gap: 2px; }
+.toc a {
+  display: block; color: var(--ink); text-decoration: none;
+  font-size: 12.5px; line-height: 1.35; padding: 5px 8px; border-radius: 6px;
+  border-left: 2px solid transparent;
+}
+.toc a.toc-h3 { padding-left: 16px; color: var(--muted); font-size: 12px; }
+.toc a:hover { background: #efe7da; color: var(--accent); }
+.toc a.active { background: #e7f5f0; color: var(--accent); font-weight: 600; border-left-color: var(--accent); }
+.toc-top {
+  margin: 10px 8px 0; width: calc(100% - 16px); font: 12px var(--sans); color: var(--muted);
+  background: transparent; border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; cursor: pointer;
+}
+.toc-top:hover { border-color: var(--accent); color: var(--accent); }
+@media (max-width: 980px) {
+  .daily-layout { grid-template-columns: 1fr; padding-top: 12px; }
+  .toc { position: relative; top: 0; max-height: none; display: grid; grid-template-columns: auto 1fr; gap: 8px; align-items: start; }
+  .toc-title { margin: 4px 0 0; }
+  .toc-list { display: flex; flex-direction: row; flex-wrap: wrap; gap: 4px; grid-column: 1 / -1; }
+  .toc a, .toc a.toc-h3 { padding: 4px 8px; border-left: 0; }
+  .toc-top { display: none; }
+}
+</style>
+</head>
+<body>
+
+<main>
+<h1>fasterVLA · G2 真机日报</h1>
+<p class="sub">日期 2026-11-27 · 机器 <code>agi@h7</code> · 任务 badminton651 ·
+  <b>收束主线</b>：后处理 A · MPC 提速配方 <code>Mpc_spd</code> · 推理 <code>fast60_nvfp4_ep0</code> @8013 ·
+  <span class="pill plan">§1 计划</span><span class="pill plan">§2A Lead</span><span class="pill plan">§2B skip50k</span><span class="pill plan">§2C MPC</span><span class="pill plan">§3 速度</span>
+</p>
+<div class="cards">
+  <div class="card"><b>今晚最优</b><span>Mpc_spd · first 100%</span></div>
+  <div class="card"><b>MPC 周期</b><span>4.39 · seek_max 2.54</span></div>
+  <div class="card"><b>AM 丝滑</b><span>Lead · 4.13 · bpm 12.9</span></div>
+  <div class="card"><b>全日最快短场</b><span>tk145 · 3.74（未稳住）</span></div>
+  <div class="card"><b>B skip50k</b><span>已冻结</span></div>
+  <div class="card"><b>标杆 ep174</b><span>周期 3.97</span></div>
+</div>
+
+<div class="box ok">
+<ul>
+<li><b>全天脉络</b>：上午后处理 Lead 扫参（cw6→tk145）→ 下午训练加速 skip50k κ 阶梯 → <b>冻结 B</b> → 晚间切回 A，主攻 <b>Acados MPC</b> 抗晃/合爪/提速。</li>
+<li><b>今晚结论</b>：MPC 链路打通。公平底座 cw8_b6 上，<code>Mpc_cw8_b6</code> 晃 + fallback 抖 → <code>Mpc_damp</code> 晃轻但仍冲桌/夹完不停 → 修 fallback 合爪限步后 <code>Mpc_damp2</code> 稳（合爪 3.5mm）→ <code>Mpc_spd</code> <b>体感最好</b>：5 球全部一次成功，寻球无 6s 长尾。</li>
+<li><b>相对 ep174</b>：Mpc_spd 周期 4.39（+0.42）· 找球 2.34（+0.57）· 搬运 2.15（贴边）。稳定优先于速度；下一步只动搬运侧略提速。</li>
+</ul>
+</div>
+<div class="box warn">
+<ul>
+<li><b>apex :8013</b>：多次推理僵死（GPU fence → WS/healthz 假死）。已上主线程 infer + 3s 看门狗硬退 + autorestart；勿丢线程池（nvJPEG <code>nvjpegDecode=5</code>）。</li>
+<li><b>Ctrl+C trace</b>：旧逻辑写盘前清 sealed，中断会留下残缺 <code>control_trace.npz</code>（本晚 Mpc_spd 曾靠 <code>.tmp</code> 抢救）。已修：写盘 defer SIGINT、失败回队、成功后才 <code>_closed</code>。</li>
+</ul>
+</div>
+
+<h2>1. 今日计划与收束</h2>
+<ol>
+<li><b>上午 A · Lead 控制扫</b>：丝滑对照 4.13；cw6 位姿敏感；tk15 否决；tk145 短场 3.74 最快但 soak 回退。</li>
+<li><b>下午 B · skip50k</b>：κ1.0 短场可贴齐丝滑；κ↑ 不稳过门 → <b>冻结</b>。</li>
+<li><b>晚间 A · MPC</b>：公平对照 Lead 底座 → 抗晃 → 合爪限步 → 提速配方 <code>Mpc_spd</code> 定为当前 MPC 默认。</li>
+</ol>
+
+<h2>2. 跑次总览</h2>
+<p class="sub">报告 bpm=球数/墙钟；稳态≈60/周期 p50。进筒计一次率。</p>
+
+<h3>2A. Lead / 后处理控制扫（上午–下午）</h3>
+<div class="scroll"><table>
+<thead><tr>
+<th>tag</th><th>配方</th><th>bpm ↑</th><th>稳态 ↑</th><th>n</th><th>first% ↑</th>
+<th>找球 ↓</th><th>搬运 ↓</th><th>周期 ↓</th>
+<th>lag ↓</th><th>grip ↓</th><th>结论</th>
+</tr></thead>
+<tbody>
+<tr class="hi"><td><code>nvfp4_b6s</code></td><td>丝滑 κ1.4 cw8_b6</td><td class="best">12.93</td><td>14.5</td><td>13</td><td>92</td><td>2.53</td><td>1.65</td><td>4.13</td><td>56</td><td>4.8</td><td>全日 Lead 稳定对照</td></tr>
+<tr><td><code>nvfp4_b6</code></td><td>同 · 复测</td><td>9.86</td><td>13.5</td><td>15</td><td>93</td><td>2.87</td><td>1.63</td><td>4.45</td><td>58</td><td>4.5</td><td>远球找球慢</td></tr>
+<tr><td><code>Spd_cw6_b6</code> #1</td><td>cw6</td><td>7.26</td><td>10.0</td><td>9</td><td class="worst">78</td><td>3.06</td><td>1.67</td><td>5.99</td><td>60</td><td>5.2</td><td>否决</td></tr>
+<tr class="hi"><td><code>Spd_cw6_b6</code> #3</td><td>cw6 · 好摆位</td><td>12.93</td><td>13.9</td><td>13</td><td class="best">100</td><td>2.79</td><td class="best">1.55</td><td>4.33</td><td>57</td><td>4.7</td><td>短场过门 · 位姿敏感</td></tr>
+<tr><td><code>Spd_cw6_tk15</code></td><td>cw6+tk1.5</td><td>9.86</td><td>15.3</td><td>6</td><td>100*</td><td>2.30</td><td>1.51</td><td>3.91</td><td>61</td><td>3.9</td><td>夹飞 · 轮廓44 · 否决</td></tr>
+<tr class="hi"><td><code>Spd_cw6_tk145</code></td><td>cw6+tk1.45 · 5球</td><td>9.97</td><td>16.0</td><td>5</td><td class="best">100</td><td>2.13</td><td>1.54</td><td class="best">3.74</td><td>62</td><td>3.9</td><td>全日最快短场 · soak 未稳</td></tr>
+<tr><td><code>Spd_cw6_tk145_*</code></td><td>同 · 加长</td><td>7.5–13.5</td><td>—</td><td>9–12</td><td>75–100</td><td>2.4–3.9</td><td>1.4–1.7</td><td>3.6–6.5</td><td>~60</td><td>4–7</td><td>加长回退 / seek 长尾</td></tr>
+<tr><td><code>Spd_silky_re</code></td><td>晚间丝滑复测</td><td>10.04</td><td>12.5</td><td>5</td><td>100</td><td>3.13</td><td>1.63</td><td>4.79</td><td>56</td><td>5.7</td><td>晚场找球慢于 AM</td></tr>
+<tr><td><code>M89999_easy</code></td><td>89999 好场</td><td>7.87</td><td>12.0</td><td>12</td><td>100</td><td>2.68</td><td>1.94</td><td>4.99</td><td>60</td><td>4.0</td><td>姿态门 · 方差见 easy2</td></tr>
+<tr><td><code>M89999_easy2</code></td><td>89999 差场</td><td>7.50</td><td>8.0</td><td>15</td><td class="worst">73</td><td>3.94</td><td>3.24</td><td class="worst">7.49</td><td>60</td><td>5.5</td><td>未稳</td></tr>
+</tbody></table></div>
+
+<h3>2B. skip50k 训练加速（冻结归档）</h3>
+<div class="scroll"><table>
+<thead><tr>
+<th>tag</th><th>κ</th><th>bpm</th><th>n</th><th>first%</th>
+<th>找球 p50/mean</th><th>搬运 p50/mean</th><th>周期 p50/mean</th>
+<th>lag</th><th>grip</th><th>结论</th>
+</tr></thead>
+<tbody>
+<tr class="hi"><td><code>Mskip50k_k10</code></td><td>1.0</td><td>11.89</td><td>6</td><td>100*</td><td>2.28 / <span class="best">2.14</span></td><td>1.87 / 1.74</td><td>4.09 / <span class="best">4.04</span></td><td class="best">44</td><td class="best">2.6</td><td>短场贴齐丝滑</td></tr>
+<tr><td><code>Mskip50k_k10_01</code></td><td>1.0</td><td>8.03</td><td>4</td><td class="worst">75</td><td>2.72 / 2.59</td><td>2.29 / 2.55</td><td>5.10 / 5.26</td><td>42</td><td>3.4</td><td>丢球 · 方差</td></tr>
+<tr><td><code>Mskip50k_k10_02</code></td><td>1.0</td><td>12.04</td><td>6</td><td>83</td><td>2.36 / 2.76</td><td>1.69 / 1.59</td><td>4.05 / 4.51</td><td>49</td><td>3.7</td><td>中位好 · 有长尾</td></tr>
+<tr><td><code>Mskip50k_k11</code></td><td>1.1</td><td>8.11</td><td>4</td><td>100</td><td>2.50 / 2.49</td><td>1.93 / 1.91</td><td>4.37 / 4.41</td><td>53</td><td>4.1</td><td>稳但慢</td></tr>
+<tr class="hi"><td><code>Mskip50k_k12</code></td><td>1.2</td><td>8.03</td><td>4</td><td>100</td><td>2.30 / 2.29</td><td>1.81 / 1.78</td><td class="best">4.07 / 4.06</td><td>53</td><td>4.3</td><td>B 支最快干净短场</td></tr>
+<tr><td><code>Mskip50k_k12_7</code></td><td>1.2 soak</td><td>9.95</td><td>10</td><td>90</td><td>2.09 / <span class="worst">3.42</span></td><td>2.28 / 2.34</td><td>4.58 / <span class="worst">5.78</span></td><td>48</td><td>3.2</td><td>soak 未过门 → 冻</td></tr>
+</tbody></table></div>
+<p class="sub">κ↑ 不单调加速；soak 方差与找球长尾未稳压 ep174 → 停 B，回 A。</p>
+
+<h3>2C. MPC 晚间阶梯（主收束）</h3>
+<p class="sub">底座：κ1.4 · cw8→后调 · b6 · <code>fast60_nvfp4_ep0</code>。对照 Lead 丝滑。run <code>203817-Mpc_spd</code> 曾 SIGINT；统计来自抢救后的完整轨迹（~44s / 5 球）。</p>
+<div class="scroll"><table>
+<thead><tr>
+<th>tag</th><th>改动要点</th><th>bpm</th><th>n</th><th>first%</th>
+<th>找球 ↓</th><th>seek_max ↓</th><th>搬运 ↓</th><th>周期 ↓</th>
+<th>grip ↓</th><th>contour</th><th>体感 / 结论</th>
+</tr></thead>
+<tbody>
+<tr><td><code>Mpc_cw8_b6</code></td><td>公平底座 · 未阻尼</td><td>5.46</td><td>5</td><td>100</td><td>4.79</td><td>—</td><td>1.58</td><td>6.38</td><td>5.3</td><td>高</td><td>摆动大 · fallback 抖</td></tr>
+<tr><td><code>Mpc_damp</code></td><td>w_ddy↑ dy↓ smooth↑</td><td>7.95</td><td>6</td><td>100</td><td>2.45</td><td class="worst">6.6+</td><td>1.64</td><td>4.56</td><td>5.2</td><td>17.4</td><td>晃轻 · 夹完不停 · 偶冲桌</td></tr>
+<tr><td><code>Mpc_damp2</code></td><td>合爪限步 + cw12 + dy0.015</td><td>7.64</td><td>7</td><td>100</td><td>2.61</td><td class="worst">6.63</td><td>2.08</td><td>4.42</td><td class="best">3.5</td><td>26.7</td><td>稳/准 · 1 球慢 · 搬运偏软</td></tr>
+<tr class="hi"><td><code>Mpc_spd</code></td><td>dy0.018 ddy0.18 cw10 lead0.055</td><td>6.86</td><td>5</td><td class="best">100</td><td class="best">2.34</td><td class="best">2.54</td><td>2.15</td><td class="best">4.39</td><td>5.8</td><td>35.6</td><td><b>体感最好 · 当前 MPC 默认</b></td></tr>
+<tr><td>AM 丝滑 Lead</td><td>对照</td><td class="best">12.93</td><td>13</td><td>92</td><td>2.53</td><td>3.01</td><td class="best">1.65</td><td>4.13</td><td>4.8</td><td class="best">9.5</td><td>速度/贴轨仍优</td></tr>
+</tbody></table></div>
+<ul>
+<li><b>冲桌根因</b>：MPC timeout→Lead fallback 未做步长限制（曾 <code>|Δcmd|=0.21</code> @合爪）。代码侧合爪 <code>dy≤0.012</code> 后 <code>|Δcmd|max≈0.05</code>。</li>
+<li><b>Mpc_spd 逐球</b>：carry 1.89–2.22 · seek 1.91–2.54 · 无长尾；fallback≈2%。</li>
+<li><b>相对 Lead</b>：更稳的接触与一次率；搬运 util~36% 仍偏保守（轮廓松、周期慢 ~0.26s）。</li>
+</ul>
+
+<h2>3. 速度分析</h2>
+<div class="scroll"><table>
+<thead><tr>
+<th>run</th><th>分支</th><th>bpm</th><th>找球 p50</th><th>搬运 p50</th><th>周期 p50</th><th>vs ep174 周期</th>
+</tr></thead>
+<tbody>
+<tr><td>训练 ep174</td><td>—</td><td>~11.9</td><td class="best">1.77</td><td>2.07</td><td class="best">3.97</td><td>±0</td></tr>
+<tr class="hi"><td>tk145 短场</td><td>A Lead</td><td>9.97</td><td>2.13</td><td class="best">1.54</td><td class="best">3.74</td><td>−6%（未稳住）</td></tr>
+<tr class="hi"><td>AM 丝滑 Lead</td><td>A</td><td class="best">12.93</td><td>2.53</td><td>1.65</td><td>4.13</td><td>+4%</td></tr>
+<tr class="hi"><td>Mpc_spd</td><td>A MPC</td><td>6.86</td><td>2.34</td><td>2.15</td><td>4.39</td><td>+11%</td></tr>
+<tr><td>Mpc_damp2</td><td>A MPC</td><td>7.64</td><td>2.61</td><td>2.08</td><td>4.42</td><td>+11%</td></tr>
+<tr><td>Mskip50k κ1.0</td><td>B·冻</td><td>11.89</td><td>2.28</td><td>1.87</td><td>4.09</td><td>+3%</td></tr>
+<tr><td>Mskip50k κ1.2 soak</td><td>B·冻</td><td>9.95</td><td>2.09</td><td>2.28</td><td>4.58</td><td>+15%</td></tr>
+</tbody></table></div>
+<ul>
+<li>全日「绝对最快」仍是 tk145 短场，但不能作默认。</li>
+<li>可复现、体感优先的工作点：<b>Mpc_spd</b>（稳）与 <b>AM 丝滑 Lead</b>（快）。</li>
+<li>MPC 下一刀：略抬 carry 侧 <code>dy</code>/<code>κ</code> 或缩短接触窗，保留合爪限步。</li>
+</ul>
+
+<h2>4. 精度 / 平稳</h2>
+<div class="scroll"><table>
+<thead><tr>
+<th>run</th><th>lag p50 ↓</th><th>合爪 EE ↓</th><th>contour p95 ↓</th><th>|Δcmd|max</th><th>备注</th>
+</tr></thead>
+<tbody>
+<tr><td>Mskip50k_k10</td><td class="best">44</td><td class="best">2.6</td><td>~10</td><td>—</td><td>B 支精度代表</td></tr>
+<tr class="hi"><td>Mpc_damp2</td><td>73</td><td class="best">3.5</td><td>26.7</td><td>0.040</td><td>合爪最准 · 路径松</td></tr>
+<tr class="hi"><td>Mpc_spd</td><td>80</td><td>5.8</td><td>35.6</td><td>0.047</td><td>无冲桌 · 提速换轮廓</td></tr>
+<tr><td>Mpc_damp</td><td>70</td><td>5.2</td><td>17.4</td><td class="worst">0.21*</td><td>*合爪冲桌尖峰</td></tr>
+<tr><td>AM 丝滑</td><td>56</td><td>4.8</td><td class="best">9.5</td><td>0.072</td><td>贴轨最好</td></tr>
+<tr><td>tk15（否决）</td><td>61</td><td>3.9</td><td class="worst">44</td><td>—</td><td>搬运轮廓炸</td></tr>
+</tbody></table></div>
+
+<h2>5. 稳定性 / 工程</h2>
+<div class="scroll"><table>
+<thead><tr>
+<th>项</th><th>现象</th><th>处置</th>
+</tr></thead>
+<tbody>
+<tr><td>apex 僵死</td><td>buffer_empty_hold · healthz 假死</td><td>主线程 infer + 3s 看门狗 + autorestart exit78</td></tr>
+<tr><td>客户端无限 recv</td><td>WS 挂死拖垮现场</td><td>request_timeout=3s · ping=20 · 重连×3</td></tr>
+<tr><td>MPC fallback 抖</td><td>timeout↔Lead 来回</td><td>solve_budget↑ · hold 50ms · EMA 续接</td></tr>
+<tr><td>合爪冲桌</td><td>fallback 未限步</td><td>合爪 dy≤0.012（主路径+fallback）</td></tr>
+<tr><td>SIGINT trace 残缺</td><td>写盘前清 sealed</td><td>defer SIGINT · 失败回队 · fsync atomic</td></tr>
+</tbody></table></div>
+
+<h2>6. 默认命令（当前）</h2>
+<pre style="font-family:var(--mono);font-size:12.5px;white-space:pre-wrap;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px"># 推理：fast60_nvfp4_ep0 @8013 RTC
+#   MODEL=/work/model/fast60_nvfp4_ep0 PORT=8013 RTC=1 IMAGE_DECODE=gpu \
+#   HOST_LOG=/data/project_r/pi05-apex/logs/serve_apex_fast60_nvfp4_ep0_rtc_gpu_ws.log \
+#   bash /data/project_r/pi05-apex/serve/run_apexinfer_h7.sh
+
+source /data/project_r/fastervla/scripts/h7/env.sh
+cd /data/project_r/fastervla
+python3 scripts/h7/smoke_policy.py
+
+# 当前 MPC 默认（今晚体感最优）
+fastervla-deploy run --config configs/deploy/h7_k1p4_qp_phase_mpc_cw8_b6_spd.yaml \
+  --mode execute --duration-s 55 --tag Mpc_spd
+
+# Lead 丝滑对照
+fastervla-deploy run --config configs/deploy/h7_k1p4_qp_phase_lead2_ctrl_0x4_cw8_b6.yaml \
+  --mode execute --duration-s 60 --tag Spd_silky_re
+</pre>
+<p class="footer">
+收束：MPC <code>Mpc_spd</code> · Lead 丝滑 4.13 · tk145 短场 3.74（未稳）· skip50k 冻结 · 标杆 ep174 ·
+对照 <a href="/topics/robot/deploy/execution/daily/2026-11-26/">2026-11-26</a> ·
+本页 <a href="http://www.xiaoanger.com/topics/robot/deploy/execution/daily/2026-11-27/">博客</a>
+</p>
+</main>
+
+<script>
+(function () {
+  var main = document.querySelector("main");
+  if (!main) return;
+  var heads = main.querySelectorAll("h2, h3");
+  if (!heads.length) return;
+  function slug(text, used) {
+    var base = String(text).trim().replace(/\s+/g, "-")
+      .replace(/[^\w\u4e00-\u9fff.\-↓↑]+/g, "").replace(/-+/g, "-")
+      .replace(/^-|-$/g, "").toLowerCase() || "sec";
+    var s = base, n = 2;
+    while (used[s]) s = base + "-" + n++;
+    used[s] = true; return s;
+  }
+  var used = {};
+  var nav = document.createElement("nav");
+  nav.className = "toc";
+  nav.setAttribute("aria-label", "本页目录");
+  var title = document.createElement("div");
+  title.className = "toc-title"; title.textContent = "目录";
+  nav.appendChild(title);
+  var list = document.createElement("div"); list.className = "toc-list"; nav.appendChild(list);
+  var links = [];
+  heads.forEach(function (h) {
+    if (!h.id) h.id = slug(h.textContent, used);
+    var a = document.createElement("a");
+    a.href = "#" + h.id; a.textContent = h.textContent.trim();
+    a.className = h.tagName === "H3" ? "toc-h3" : "toc-h2";
+    list.appendChild(a); links.push({ a: a, el: h });
+  });
+  var layout = document.createElement("div"); layout.className = "daily-layout";
+  main.parentNode.insertBefore(layout, main);
+  layout.appendChild(nav); layout.appendChild(main);
+  var topBtn = document.createElement("button");
+  topBtn.type = "button"; topBtn.className = "toc-top"; topBtn.textContent = "顶部";
+  topBtn.addEventListener("click", function () { window.scrollTo({ top: 0, behavior: "smooth" }); });
+  nav.appendChild(topBtn);
+  function setActive() {
+    var y = window.scrollY + 96, cur = links[0];
+    for (var i = 0; i < links.length; i++) if (links[i].el.offsetTop <= y) cur = links[i];
+    links.forEach(function (item) { item.a.classList.toggle("active", item === cur); });
+  }
+  window.addEventListener("scroll", setActive, { passive: true }); setActive();
+})();
+</script>
+</body></html>

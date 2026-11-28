@@ -57,6 +57,20 @@ _CLI_FIELD_MAP: dict[tuple[str, str], str] = {
     ("lead_tracker", "lead_smooth_tau_s"): "lead_smooth_tau_s",
     ("lead_tracker", "hold_during_blend"): "lead_hold_during_blend",
     ("lead_tracker", "closed_grip_max_lead_rad"): "lead_closed_grip_max_lead_rad",
+    ("grip_gate", "enable"): "grip_gate_enable",
+    ("grip_gate", "closed_threshold"): "grip_gate_closed_threshold",
+    ("grip_gate", "open_ready"): "grip_gate_open_ready",
+    ("grip_gate", "close_ready"): "grip_gate_close_ready",
+    ("grip_gate", "max_hold_s"): "grip_gate_max_hold_s",
+    ("grip_gate", "min_open_hold_s"): "grip_gate_min_open_hold_s",
+    ("grip_gate", "protect_open"): "grip_gate_protect_open",
+    ("grip_gate", "protect_close"): "grip_gate_protect_close",
+    ("grip_gate", "edge_hysteresis"): "grip_gate_edge_hysteresis",
+    ("grip_soft", "enable"): "grip_soft_enable",
+    ("grip_soft", "close_slack"): "grip_soft_close_slack",
+    ("grip_soft", "contact_threshold"): "grip_soft_contact_threshold",
+    ("grip_soft", "left"): "grip_soft_left",
+    ("grip_soft", "right"): "grip_soft_right",
     ("robot", "sdk_root"): "sdk_root",
     ("robot", "sdk_source_ip"): "sdk_source_ip",
     ("robot", "discovery_uri"): "discovery_uri",
@@ -66,7 +80,18 @@ _CLI_FIELD_MAP: dict[tuple[str, str], str] = {
 }
 
 _ALLOWED_SECTIONS = frozenset(
-    {"meta", "run", "policy", "speed", "retimer", "inference", "lead_tracker", "robot"}
+    {
+        "meta",
+        "run",
+        "policy",
+        "speed",
+        "retimer",
+        "inference",
+        "lead_tracker",
+        "grip_gate",
+        "grip_soft",
+        "robot",
+    }
 )
 
 # Nested keys allowed but not yet mapped to CLI (ignored with no error).

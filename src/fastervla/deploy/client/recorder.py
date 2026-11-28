@@ -3,17 +3,24 @@
 A/B double-buffer: ``flush()`` seals the active bank and writes it while recording
 continues on the other bank. Drops only when both banks are full (or closed).
 Disk I/O never runs inside ``record_tick``. See ``docs/trace-design.md``.
+
+Interrupt safety: final/periodic writes ignore SIGINT on the main thread, only mark
+``_closed`` after a successful atomic replace, and re-queue sealed segments if the
+write is aborted — so Ctrl+C cannot leave a truncated ``control_trace.npz``.
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
+import os
+import signal
 import threading
 import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 import numpy as np
 
@@ -39,6 +46,7 @@ AUX_TICK_COLUMNS: tuple[tuple[str, int, Any], ...] = (
     ("send_ms", 0, np.float32),
     ("tracker_solve_ms", 0, np.float32),
     ("sat_excess_rad", 0, np.float32),
+    ("grip_gate_hold", 0, np.float32),
 )
 
 
@@ -84,12 +92,47 @@ def _json_default(obj: Any) -> Any:
     return str(obj)
 
 
+@contextlib.contextmanager
+def _defer_sigint() -> Iterator[None]:
+    """Ignore SIGINT for the duration (main thread only).
+
+    Prevents a second Ctrl+C from aborting ``np.savez`` mid-stream and leaving a
+    corrupt ``*.npz.tmp`` while sealed tick data has already been cleared.
+    """
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    previous = signal.getsignal(signal.SIGINT)
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, previous)
+
+
 def _atomic_savez(path: Path, **arrays: Any) -> None:
+    """Write npz via unique temp + fsync + replace. Unlinks temp on failure."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(path.suffix + ".tmp")
-    with temporary.open("wb") as stream:
-        np.savez_compressed(stream, **arrays)
-    temporary.replace(path)
+    temporary = path.with_name(f"{path.name}.tmp.{os.getpid()}.{uuid.uuid4().hex[:8]}")
+    try:
+        with temporary.open("wb") as stream:
+            np.savez_compressed(stream, **arrays)
+            stream.flush()
+            os.fsync(stream.fileno())
+        temporary.replace(path)
+    except BaseException:
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    # Best-effort cleanup of interrupted legacy ``*.npz.tmp`` from older builds.
+    legacy_tmp = path.with_suffix(path.suffix + ".tmp")
+    if legacy_tmp.exists():
+        try:
+            legacy_tmp.unlink()
+        except OSError:
+            pass
 
 
 def sanitize_run_label(label: str, *, max_len: int = 64) -> str:
@@ -170,10 +213,12 @@ class PeriodicFlusher:
         self._thread.start()
 
     def stop(self) -> None:
+        """Stop the periodic thread and wait for an in-flight flush to finish."""
         self._stop.set()
         th = self._thread
         if th is not None:
-            th.join(timeout=max(1.0, self._every_s + 1.0))
+            # Join longer than one flush window so a mid-write savez can finish.
+            th.join(timeout=max(5.0, self._every_s + 5.0))
         self._thread = None
 
 
@@ -522,9 +567,13 @@ class TraceRecorder:
         """Seal active bank and write all sealed segments to disk.
 
         Recording may continue on the other bank unless ``final=True`` (close).
+
+        On write failure / interrupt: sealed segments are re-queued and ``_closed``
+        stays false so a subsequent ``close()`` / ``flush()`` can retry. SIGINT is
+        deferred for the duration of the disk write on the main thread.
         """
         with self._lock:
-            if self._closed and not self._sealed:
+            if self._closed:
                 return self.out_dir
             self._seal_active_locked()
             sealed = list(self._sealed)
@@ -534,17 +583,52 @@ class TraceRecorder:
             total_ticks = int(self._total_ticks)
             infer_records = list(self._infer_records)
             experiment = dict(self._experiment)
-            if final:
-                self._closed = True
 
-        self._write_segments(
-            sealed,
-            drops=drops,
-            counters=counters,
-            total_ticks=total_ticks,
-            infer_records=infer_records,
-            experiment=experiment,
-        )
+        try:
+            with _defer_sigint():
+                self._write_segments(
+                    sealed,
+                    drops=drops,
+                    counters=counters,
+                    total_ticks=total_ticks,
+                    infer_records=infer_records,
+                    experiment=experiment,
+                )
+        except BaseException:
+            # Put sealed data back so close()/flush() can retry after Ctrl+C abort.
+            with self._lock:
+                if sealed:
+                    self._sealed = list(sealed) + list(self._sealed)
+            raise
+
+        if final:
+            with self._lock:
+                # Ticks may have landed while we wrote; seal once more and fold in.
+                self._seal_active_locked()
+                leftover = list(self._sealed)
+                self._sealed.clear()
+                drops_f = int(self._drops)
+                counters_f = dict(self._counters)
+                total_ticks_f = int(self._total_ticks)
+                infer_records_f = list(self._infer_records)
+                experiment_f = dict(self._experiment)
+                self._closed = True
+            if leftover:
+                try:
+                    with _defer_sigint():
+                        self._write_segments(
+                            leftover,
+                            drops=drops_f,
+                            counters=counters_f,
+                            total_ticks=total_ticks_f,
+                            infer_records=infer_records_f,
+                            experiment=experiment_f,
+                        )
+                except BaseException:
+                    with self._lock:
+                        self._closed = False
+                        self._sealed = list(leftover) + list(self._sealed)
+                    raise
         return self.out_dir
 
     def close(self) -> Path:
@@ -724,19 +808,32 @@ class TraceRecorder:
             )
             temporary.replace(report_path)
 
-    def _load_existing_control(self) -> dict[str, np.ndarray] | None:
-        path = self.out_dir / "control_trace.npz"
+    def _load_npz_validated(self, path: Path) -> dict[str, np.ndarray] | None:
+        """Load npz fully (force decompress). Quarantine corrupt files."""
         if not path.is_file():
             return None
-        data = np.load(path, allow_pickle=True)
-        return {k: data[k] for k in data.files}
+        try:
+            data = np.load(path, allow_pickle=True)
+            out = {k: np.array(data[k]) for k in data.files}
+            if "monotonic_s" in out:
+                n = int(out["monotonic_s"].shape[0])
+                for key in ("command21", "reference21", "measured_state24"):
+                    if key in out and int(out[key].shape[0]) != n:
+                        raise ValueError(f"{key} length {out[key].shape[0]} != {n}")
+            return out
+        except Exception:
+            corrupt = path.with_name(path.name + ".corrupt")
+            try:
+                path.replace(corrupt)
+            except OSError:
+                pass
+            return None
+
+    def _load_existing_control(self) -> dict[str, np.ndarray] | None:
+        return self._load_npz_validated(self.out_dir / "control_trace.npz")
 
     def _load_existing_prediction(self) -> dict[str, np.ndarray] | None:
-        path = self.out_dir / "prediction_trace.npz"
-        if not path.is_file():
-            return None
-        data = np.load(path, allow_pickle=True)
-        return {k: data[k] for k in data.files}
+        return self._load_npz_validated(self.out_dir / "prediction_trace.npz")
 
     def _chunks_from_pred(self, pred: dict[str, np.ndarray]) -> list[dict[str, Any]]:
         k = int(pred["actions"].shape[0]) if "actions" in pred else 0

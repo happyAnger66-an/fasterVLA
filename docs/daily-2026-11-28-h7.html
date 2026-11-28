@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>fasterVLA G2 日报 2026-11-28 · h7（草稿 review）</title>
+<style>
+:root {
+  --bg:#f6f4ef; --card:#fffdf8; --ink:#1c1916; --muted:#6b645c;
+  --line:#ddd4c6; --accent:#0f6b5c; --warn:#9a3412; --hi:#fff3d6;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --sans: "IBM Plex Sans", "Noto Sans SC", "PingFang SC", sans-serif;
+}
+* { box-sizing:border-box; }
+body {
+  margin:0; background:linear-gradient(180deg,#efe8dc 0%, var(--bg) 240px);
+  color:var(--ink); font:15px/1.55 var(--sans);
+}
+main { max-width:1180px; margin:0 auto; padding:28px 18px 64px; }
+h1 { font-size:1.7rem; margin:0 0 6px; letter-spacing:-0.02em; }
+h2 { font-size:1.15rem; margin:28px 0 10px; border-bottom:1px solid var(--line); padding-bottom:6px; }
+h3 { font-size:1rem; margin:18px 0 8px; }
+.sub { color:var(--muted); margin:0 0 18px; }
+.cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; margin:16px 0 8px; }
+.card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 14px; }
+.card b { display:block; font-size:1.15rem; color:var(--accent); }
+.card span { color:var(--muted); font-size:0.85rem; }
+.box { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin:10px 0; }
+.box.ok { border-color:#a7d4c8; background:#f2fbf8; }
+.box.warn { border-color:#e7b6a0; background:#fff7f2; }
+.box.note { border-color:#cfc4a8; background:#faf6ee; }
+ul { margin:8px 0 0 18px; padding:0; }
+li { margin:4px 0; }
+table { width:100%; border-collapse:collapse; font-size:12.5px; background:var(--card); }
+th, td { border:1px solid var(--line); padding:6px 7px; text-align:right; white-space:nowrap; }
+th:nth-child(1), td:nth-child(1), th:nth-child(2), td:nth-child(2) { text-align:left; }
+th { background:#efe7da; }
+tr.hi { background:var(--hi); }
+code { font-family:var(--mono); font-size:0.92em; }
+.scroll { overflow:auto; border:1px solid var(--line); border-radius:10px; }
+.best { background:#d8f3e7; color:#0f6b5c; font-weight:600; }
+a { color:var(--accent); }
+.footer { margin-top:28px; color:var(--muted); font-size:0.85rem; }
+.pill { display:inline-block; font-size:11px; padding:1px 7px; border-radius:999px; border:1px solid var(--line); color:var(--muted); margin-left:4px; }
+.pill.ok { background:#e7f5f0; border-color:#a7d4c8; color:var(--accent); }
+.pill.bad { background:#fde8dc; border-color:#e7b6a0; color:var(--warn); }
+</style>
+</head>
+<body>
+<main>
+  <h1>fasterVLA G2 日报 · 2026-11-28（草稿）</h1>
+  <p class="sub">h7 · 模型 <code>30hz_fast60_urdf05_greedy</code> · Lead cw8_b6 · κ1.0 起测 · 本地 review，未上传博客</p>
+
+  <div class="cards">
+    <div class="card"><b>κ1.0 + grip3</b><span>今日基线（开爪门控）</span></div>
+    <div class="card"><b>3/3</b><span>最佳进桶（123814）</span></div>
+    <div class="card"><b>3.64s</b><span>最佳 cycle p50</span></div>
+    <div class="card"><b>0 提前撤臂</b><span>grip3 开爪门控</span></div>
+  </div>
+
+  <div class="box note">
+    <b>今日写法（按新要求）</b>
+    <ul>
+      <li>上午：训练加速模型，部署从 <b>1.0×</b> 起测（模型本身已加速）。</li>
+      <li>每轮明细：下拉 HTML · 速度 / 精度 / 稳定性 · 16 关节轮廓 · EE 曲线 · 左右夹爪 3D 轨迹。</li>
+      <li>明细页（本机）：<a href="./daily-2026-11-28/runs/index.html">daily-2026-11-28/runs/index.html</a></li>
+    </ul>
+  </div>
+
+  <h2 id="plan">1. 今日计划与进展</h2>
+  <div class="box">
+    <ul>
+      <li>推理：<code>30hz_fast60_urdf05_greedy</code> @8013 RTC。</li>
+      <li>执行底座：Lead 丝滑 cw8_b6，κ=1.0（transport=κ）。</li>
+      <li>问题链：放飞 → 开爪门控（边沿+实测刹停）→ 进桶成功；握桶发力响 → <b>左手软夹</b>（刚做成配置，待测）。</li>
+      <li>下午：κ 阶梯（1.1…）继续；日报全文测完再上传博客。</li>
+    </ul>
+  </div>
+
+  <h2 id="ladder">2. κ1.0 阶梯（有成功率 / 对照）</h2>
+  <p class="sub">「进桶」为现场观察；trace 的 first_try 只看夹放周期，不等于进桶。</p>
+  <div class="scroll">
+  <table>
+    <thead>
+      <tr>
+        <th>跑次</th><th>配置</th><th>n</th>
+        <th>seek</th><th>carry</th><th>cycle</th>
+        <th>进桶观察</th><th>first_try*</th>
+        <th>lag</th><th>contour</th><th>合爪EE</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>121613</code></td><td>无门控</td><td>7</td>
+        <td>2.63</td><td class="best">1.41</td><td>4.00</td>
+        <td><span class="pill bad">放飞全败</span></td><td>100%</td>
+        <td>47</td><td>9.8</td><td>4.5</td>
+      </tr>
+      <tr>
+        <td><code>123320</code></td><td>grip2 边沿</td><td>7</td>
+        <td>2.94</td><td class="best">1.29</td><td>4.21</td>
+        <td><span class="pill bad">仍有放飞</span></td><td>100%</td>
+        <td>49</td><td>10.2</td><td>4.3</td>
+      </tr>
+      <tr>
+        <td><code>123638</code></td><td>grip3 刹停</td><td>6</td>
+        <td>2.64</td><td>1.53</td><td class="best">3.68</td>
+        <td><span class="pill bad">桶位偏，全未进</span></td><td>100%</td>
+        <td>50</td><td class="best">8.8</td><td>4.1</td>
+      </tr>
+      <tr class="hi">
+        <td><code>123814</code></td><td>grip3</td><td>4</td>
+        <td class="best">2.37</td><td>1.46</td><td class="best">3.64</td>
+        <td><span class="pill ok">3球全部1次成功</span></td><td>100%</td>
+        <td>47</td><td>10.5</td><td>3.5</td>
+      </tr>
+      <tr class="hi">
+        <td><code>124146</code></td><td>grip3</td><td>5</td>
+        <td class="best">2.29</td><td>1.85</td><td>4.14</td>
+        <td><span class="pill ok">3球；1球夹2次</span></td><td>80%</td>
+        <td>48</td><td class="best">8.9</td><td class="best">2.3</td>
+      </tr>
+    </tbody>
+  </table>
+  </div>
+  <p class="sub">* first_try = 夹放周期统计，非进桶率。明细下拉见 <a href="./daily-2026-11-28/runs/index.html">runs/index.html</a>。</p>
+
+  <h2 id="speed">3. 速度</h2>
+  <div class="box ok">
+    <ul>
+      <li>最佳成功跑 <code>123814</code>：seek 2.37 / carry 1.46 / <b>cycle 3.64</b>（已低于 ep174 cycle&lt;3.97）。</li>
+      <li>瓶颈仍在找球（门槛 seek&lt;1.77）；搬运已达标。</li>
+      <li>开爪门控 hold ≈0.2–0.4s，换稳定性，cycle 未明显变慢。</li>
+    </ul>
+  </div>
+
+  <h2 id="accuracy">4. 精度</h2>
+  <div class="box">
+    <ul>
+      <li>合爪 EE p50 约 <b>2.3–3.5mm</b>（成功跑）；contour p95 ≈9–10.5mm。</li>
+      <li>grip3：提前撤臂 <b>0</b>；hold 期间 EE 漂移从 ~22mm（爪未开）降到可接受。</li>
+      <li>桶位偏时（123638）松爪 EE 相对对照偏移约 4–5cm → 进桶失败但放球动作稳。</li>
+    </ul>
+  </div>
+
+  <h2 id="stability">5. 稳定性 / 工程</h2>
+  <div class="box warn">
+    <b>握桶发力响</b>
+    <ul>
+      <li>左手 grip_L 全程合拢 ~83%；指令≈0，实测卡在≈−0.387，压差 ~0.39rad 死顶桶。</li>
+      <li>已做成可配置 <code>grip_soft</code>（默认关；本配方左手 enable）：接触后 cmd ≤ meas+slack。</li>
+      <li>开爪门控 <code>grip_gate</code>：默认关；仅 <code>*_grip.yaml</code> 开；可 <code>--no-grip-gate</code> 覆盖。</li>
+    </ul>
+  </div>
+
+  <h2 id="cmds">6. 命令</h2>
+  <div class="box">
+<pre style="margin:0;white-space:pre-wrap;font-family:var(--mono);font-size:12px;"># 推理（已在跑）
+MODEL=/work/model/30hz_fast60_urdf05_greedy PORT=8013 RTC=1 IMAGE_DECODE=gpu \
+  bash /data/project_r/pi05-apex/serve/run_apexinfer_h7.sh
+
+# κ1.0 + 开爪门控 + 左手软夹
+source /data/project_r/fastervla/scripts/h7/env.sh
+cd /data/project_r/fastervla
+fastervla-deploy run \
+  --config configs/deploy/h7_k1p0_qp_phase_lead2_ctrl_0x4_cw8_b6_grip.yaml \
+  --mode execute --duration-s 90 --tag Murdf05g_k10_grip_soft
+
+# 每轮明细（本地）
+fastervla-deploy detail --out docs/daily-2026-11-28/runs --title "2026-11-28 detail" --run results/robot-live-...</pre>
+  </div>
+
+  <p class="footer">草稿 · 供格式 review · 全日测完再定稿上传博客 daily/2026-11-28/</p>
+</main>
+</body>
+</html>

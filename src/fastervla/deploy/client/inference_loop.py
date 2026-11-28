@@ -13,6 +13,8 @@ import numpy as np
 from fastervla.core.types import Chunk, Observation, Prefix, TimedChunk
 from fastervla.deploy.client.io.interfaces import RobotPlatform
 from fastervla.deploy.client.estimator import LagStateEstimator, LagStateEstimatorConfig
+from fastervla.deploy.client.grip_gate import GripGate, GripGateConfig
+from fastervla.deploy.client.grip_soft import GripSoft, GripSoftConfig
 from fastervla.deploy.client.io.layout import ARM_POLICY_SLICE, COMMAND_INDICES, LayoutMapper
 from fastervla.deploy.client.plan_buffer import PlanBuffer
 from fastervla.deploy.client.recorder import (
@@ -78,6 +80,22 @@ class InferenceLoopConfig:
     lead_closed_grip_max_lead_rad: float | None = None
     # If True, latch grippers to first measured and ignore policy gripper (chatter A/B).
     hold_gripper: bool = False
+    # Hold body+arm until measured gripper catches ref open/close (place/grasp sync).
+    grip_gate_enable: bool = False
+    grip_gate_closed_threshold: float = -0.39
+    grip_gate_open_ready: float = -0.65
+    grip_gate_close_ready: float = -0.20
+    grip_gate_max_hold_s: float = 0.80
+    grip_gate_min_open_hold_s: float = 0.12
+    grip_gate_protect_open: bool = True
+    grip_gate_protect_close: bool = False
+    grip_gate_edge_hysteresis: float = 0.06
+    # Soft-close (anti-crush) when meas saturates against object (tube hold).
+    grip_soft_enable: bool = False
+    grip_soft_close_slack: float = 0.05
+    grip_soft_contact_threshold: float = -0.45
+    grip_soft_left: bool = True
+    grip_soft_right: bool = False
     track_warn_threshold_rad: float = 0.10
     # Path smooth (old soft): ZP DCT on arms before retime; PlanBuffer interp.
     arm_chunk_filter: str = "none"  # none | zero_phase_dct | zero_phase_dct_cross
@@ -117,6 +135,12 @@ class InferenceLoopConfig:
             raise ValueError("lead_max_lead_rad must be > 0")
         if float(self.lead_smooth_tau_s) < 0:
             raise ValueError("lead_smooth_tau_s must be >= 0")
+        if float(self.grip_gate_max_hold_s) <= 0:
+            raise ValueError("grip_gate_max_hold_s must be > 0")
+        if float(self.grip_gate_open_ready) >= float(self.grip_gate_closed_threshold):
+            raise ValueError("grip_gate_open_ready must be < grip_gate_closed_threshold")
+        if float(self.grip_gate_close_ready) <= float(self.grip_gate_open_ready):
+            raise ValueError("grip_gate_close_ready must be > grip_gate_open_ready")
         filt = str(self.arm_chunk_filter or "none").lower()
         if filt not in ("none", "zero_phase_dct", "zero_phase_dct_cross"):
             raise ValueError(f"unknown arm_chunk_filter {self.arm_chunk_filter!r}")
@@ -146,6 +170,28 @@ class InferenceLoopConfig:
                 if self.lead_closed_grip_max_lead_rad is None
                 else float(self.lead_closed_grip_max_lead_rad)
             ),
+        )
+
+    def grip_gate_config(self) -> GripGateConfig:
+        return GripGateConfig(
+            enable=bool(self.grip_gate_enable),
+            closed_threshold=float(self.grip_gate_closed_threshold),
+            open_ready=float(self.grip_gate_open_ready),
+            close_ready=float(self.grip_gate_close_ready),
+            max_hold_s=float(self.grip_gate_max_hold_s),
+            min_open_hold_s=float(self.grip_gate_min_open_hold_s),
+            protect_open=bool(self.grip_gate_protect_open),
+            protect_close=bool(self.grip_gate_protect_close),
+            edge_hysteresis=float(self.grip_gate_edge_hysteresis),
+        )
+
+    def grip_soft_config(self) -> GripSoftConfig:
+        return GripSoftConfig(
+            enable=bool(self.grip_soft_enable),
+            close_slack=float(self.grip_soft_close_slack),
+            contact_threshold=float(self.grip_soft_contact_threshold),
+            left=bool(self.grip_soft_left),
+            right=bool(self.grip_soft_right),
         )
 
 
@@ -227,6 +273,8 @@ class InferenceLoop:
         self._r2r_ms: deque[float] = deque(maxlen=self.config.latency_window)
         self._mpc = mpc_tracker
         self._estimator = lag_estimator
+        self._grip_gate = GripGate(self.config.grip_gate_config())
+        self._grip_soft = GripSoft(self.config.grip_soft_config())
         tracker = self.config.tracker
         if self._mpc is not None:
             tracker = "mpc"
@@ -646,7 +694,9 @@ class InferenceLoop:
         try:
             while time.monotonic() < t_end:
                 t_tick0 = time.monotonic()
-                self.plan_buffer.advance(dt, alpha=1.0)
+                # Freeze plan while grip gate holds so leave/approach does not run ahead.
+                adv_alpha = 0.0 if self._grip_gate.holding else 1.0
+                self.plan_buffer.advance(dt, alpha=adv_alpha)
                 empty = self.plan_buffer.remaining_steps() <= 1e-9
                 if empty:
                     summary.empty_buffer_ticks += 1
@@ -726,6 +776,14 @@ class InferenceLoop:
                         ).copy()
                     command21[-2:] = self._grip_hold
 
+                command21 = self._grip_gate.apply(
+                    command21,
+                    reference21=reference21,
+                    measured24=measured,
+                    now=t_tick0,
+                )
+                command21 = self._grip_soft.apply(command21, measured24=measured)
+
                 # Saturate to platform soft limits before send (MPC/Lead may lead past).
                 sat_excess = 0.0
                 jl = getattr(self.platform, "joint_limits", None)
@@ -777,6 +835,8 @@ class InferenceLoop:
                             "send_ms": send_ms,
                             "tracker_solve_ms": tracker_solve_ms,
                             "sat_excess_rad": sat_excess,
+                            "grip_gate_hold": int(self._grip_gate.holding),
+                            "grip_gate_mode": self._grip_gate.last.mode,
                         },
                     )
 
@@ -790,7 +850,16 @@ class InferenceLoop:
             stop.set()
             th.join(timeout=max(1.0, cfg.cold_start_latency_ms / 1000.0 + 1.0))
             if self.recorder is not None:
-                out = self.recorder.close()
+                # close() defers SIGINT and re-queues sealed data on failure so a
+                # second attempt (here or cli finally) can still land a full trace.
+                try:
+                    out = self.recorder.close()
+                except BaseException:
+                    try:
+                        out = self.recorder.close()
+                    except BaseException as exc:
+                        summary.extras["trace_close_error"] = f"{type(exc).__name__}: {exc}"
+                        raise
                 summary.extras["trace_dir"] = str(out)
                 summary.extras["trace_drops"] = int(self.recorder.drops)
                 summary.extras["trace_ticks"] = int(self.recorder.total_ticks)

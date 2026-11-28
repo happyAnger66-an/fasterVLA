@@ -1,0 +1,66 @@
+# h7 · MPC 抗晃（对照 Mpc_cw8_b6：轮廓/Δcmd 明显劣于 Lead）
+# 诊断：contour 109 vs Lead 60 mrad；|Δcmd|max 0.15 vs 0.06；MPC↔Lead 切换 116 次（timeout）
+# 本配方只收阻尼/步长/lead 帽，底座仍对齐丝滑 cw8/b6：
+#   w_ddy 40→80 · dy 0.03→0.02 · ddy 0.25→0.18
+#   max_lead 0.10→0.06 · 闭爪 0.05→0.035 · smooth 0.04→0.06
+# 代码侧另有：solve_budget 16ms + fallback 滞回 50ms（减切抖）
+#
+#   fastervla-deploy run --config configs/deploy/h7_k1p4_qp_phase_mpc_cw8_b6_damp.yaml \
+#     --mode execute --duration-s 55 --tag Mpc_damp
+
+meta:
+  name: h7_k1p4_qp_phase_mpc_cw8_b6_damp
+  robot_aid: G2A0205C800352
+  machine: h7
+
+run:
+  mode: shadow
+  duration_s: 600.0
+  results_dir: results
+  flush_every_s: 30.0
+
+policy:
+  host: 127.0.0.1
+  port: 8013
+  prompt: "Put the shuttlecock into the shuttlecock tube."
+
+speed:
+  kappa: 1.4
+  kappa_max: 2.0
+  kappa_min: 1.0
+
+retimer:
+  type: qp
+  contact_kappa: 1.0
+  contact_window_frames: 8
+  contact_window_scale_kappa: true
+  contact_grip_delta: 0.08
+  transport_kappa_max: 1.4
+  prefix_lock: true
+  lock_extra_frames: 2
+
+inference:
+  tracker: mpc
+  mpc_preview: linear
+  mpc_w_track0: 14.0
+  mpc_w_ddy: 80.0
+  mpc_dy_max_rad: 0.02
+  mpc_ddy_max_rad: 0.18
+  execution_prefix_frames: 0
+  execution_buffer_frames: 6
+  arm_chunk_filter: zero_phase_dct
+  arm_chunk_filter_cutoff_hz: 3.0
+  arm_interpolation: pchip
+
+lead_tracker:
+  tau_s: 0.09
+  gain: 0.35
+  max_lead_rad: 0.06
+  lead_smooth_tau_s: 0.060
+  hold_during_blend: true
+  closed_grip_max_lead_rad: 0.035
+
+robot:
+  sdk_root: /home/agi/app/gdk
+  sdk_source_ip: 192.168.112.212
+  discovery_uri: http://192.168.112.212:2379

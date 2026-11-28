@@ -24,7 +24,8 @@ class AcadosMpcTrackerConfig:
     arm_dim: int = 14
     dt_s: float = 0.01
     plant_tau_s: float = 0.057
-    solve_budget_ms: float = 12.0
+    # 12ms 在 Thor+cosine 同卡时偶发超时 → MPC↔Lead 单 tick 来回切，体感晃。
+    solve_budget_ms: float = 16.0
     # Per-tick command step vs last issued arm cmd (post-solve rate limit).
     # 0.05@100Hz was loose: plan-preview runs saw |cmd−ref| p95≈0.18 / max≈0.33
     # (Lead clips to 0.10) → sway / desk hits. Prefer ≤0.03 until retuned.
@@ -52,6 +53,8 @@ class AcadosMpcTrackerConfig:
     #            ``ref_horizon``; falls back to linear if missing).
     preview: str = "linear"
     fallback: str = "lead"
+    # After timeout/fail, stick to Lead for this long to avoid 1-tick chatter.
+    fallback_hold_s: float = 0.05
     # If True, build the acados OCP at construction time (compiles C code once).
     eager_build: bool = True
 
@@ -85,6 +88,8 @@ class AcadosMpcTrackerConfig:
             raise ValueError("w_track0 and w_ddy must be > 0")
         if float(self.lead_smooth_tau_s) < 0:
             raise ValueError("lead_smooth_tau_s must be >= 0")
+        if float(self.fallback_hold_s) < 0:
+            raise ValueError("fallback_hold_s must be >= 0")
         nq = int(self.arm_dim)
         if self.q_min is not None:
             self.q_min = np.asarray(self.q_min, dtype=np.float64).reshape(-1)
@@ -118,6 +123,7 @@ class AcadosMpcTracker:
         self._last_arm: np.ndarray | None = None
         self._lead_filt = np.zeros(int(self.config.arm_dim), dtype=np.float64)
         self._prev_now: float | None = None
+        self._fallback_hold_until: float = 0.0
         self._solver: ArmMpcAcadosSolver | None = solver
         self._build_error: str | None = None
         nq = int(self.config.arm_dim)
@@ -212,6 +218,17 @@ class AcadosMpcTracker:
                 blending=blending,
                 status="forced",
             )
+        # Sticky Lead after timeout/fail: prevents single-tick MPC↔Lead chatter (sway).
+        if float(now) < float(self._fallback_hold_until):
+            return self._fallback(
+                reference=ref,
+                ref_ahead=ref_ahead,
+                ref_vel=ref_vel,
+                now=now,
+                blending=blending,
+                status="hold",
+                extend_hold=False,
+            )
 
         # Injected ``_solve`` (unit tests) always wins over native acados.
         using_default_solve = getattr(self._solve, "__func__", None) is AcadosMpcTracker._solve
@@ -272,6 +289,7 @@ class AcadosMpcTracker:
                 now=now,
                 blending=blending,
                 status="timeout",
+                extend_hold=True,
             )
         if status != "ok":
             return self._fallback(
@@ -281,6 +299,7 @@ class AcadosMpcTracker:
                 now=now,
                 blending=blending,
                 status="fallback" if status != "fail" else "fail",
+                extend_hold=True,
             )
 
         u = np.asarray(u_arm, dtype=np.float64).reshape(self.config.arm_dim)
@@ -309,6 +328,11 @@ class AcadosMpcTracker:
         u = ref_arm + lead
         if self._last_arm is not None:
             dy = float(self.config.dy_max_rad)
+            if (
+                self.config.closed_grip_max_lead_rad is not None
+                and float(ref[20]) > float(self.config.grip_closed_threshold)
+            ):
+                dy = min(dy, 0.012)
             delta = np.clip(u - self._last_arm, -dy, dy)
             u = self._last_arm + delta
         # Saturate to configured joint box (GDK soft limits when wired).
@@ -329,9 +353,17 @@ class AcadosMpcTracker:
         now: float,
         blending: bool,
         status: str,
+        extend_hold: bool = True,
     ) -> np.ndarray:
-        self.fallback_count += 1
+        if status != "hold":
+            self.fallback_count += 1
         self.last_status = status
+        if extend_hold:
+            hold = float(self.config.fallback_hold_s)
+            if hold > 0.0:
+                self._fallback_hold_until = max(
+                    float(self._fallback_hold_until), float(now) + hold
+                )
         out = self._lead.step(
             reference,
             ref_ahead=ref_ahead,
@@ -339,7 +371,23 @@ class AcadosMpcTracker:
             now=now,
             blending=blending,
         )
-        self._last_arm = np.asarray(out[self.ARM_SLICE], dtype=np.float64).copy()
+        arm = np.asarray(out[self.ARM_SLICE], dtype=np.float64).copy()
+        # Rate-limit Lead fallback too: bare Lead.step can jump ≫ dy_max in one tick
+        # (seen 0.20 rad @ closed-grip → desk tap). Especially during grasp.
+        if self._last_arm is not None:
+            dy = float(self.config.dy_max_rad)
+            ref_g = float(np.asarray(reference, dtype=np.float64).reshape(-1)[20])
+            closed = self.config.closed_grip_max_lead_rad
+            if closed is not None and ref_g > float(self.config.grip_closed_threshold):
+                dy = min(dy, 0.012)  # softer while gripping / near contact
+            arm = self._last_arm + np.clip(arm - self._last_arm, -dy, dy)
+            out = np.asarray(out, dtype=np.float64).copy()
+            out[self.ARM_SLICE] = arm
+        self._last_arm = arm
+        # Keep EMA continuous with Lead so returning to MPC does not jerk.
+        ref_arm = np.asarray(reference, dtype=np.float64).reshape(-1)[self.ARM_SLICE]
+        self._lead_filt = arm - ref_arm
+        self._prev_now = float(now)
         return out
 
     def _solve(

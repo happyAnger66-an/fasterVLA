@@ -43,12 +43,21 @@ from fastervla.deploy.recipe import extract_config_path, load_run_recipe
 
 def _openpi_transport(host: str, port: int):
     import inspect
+    import os
 
     from openpi_client.websocket_client_policy import WebsocketClientPolicy
 
-    kwargs = {"host": host, "port": port}
-    if "ping_timeout" in inspect.signature(WebsocketClientPolicy.__init__).parameters:
-        kwargs["ping_timeout"] = None
+    # 切勿把 ping/request timeout 设成 None：serve GPU 挂死或重启时客户端会永久堵在 recv，
+    # 控制环只能 buffer_empty_hold，表现为整场「卡死」。
+    # serve 侧已有 2.5s infer 看门狗 + exit78 自动拉起；客户端必须能超时重连跟上。
+    req_timeout = float(os.environ.get("FASTERVLA_WS_REQUEST_TIMEOUT_S", "3.0"))
+    ping_timeout = float(os.environ.get("FASTERVLA_WS_PING_TIMEOUT_S", "20.0"))
+    kwargs: dict = {"host": host, "port": port}
+    params = inspect.signature(WebsocketClientPolicy.__init__).parameters
+    if "ping_timeout" in params:
+        kwargs["ping_timeout"] = ping_timeout
+    if "request_timeout" in params:
+        kwargs["request_timeout"] = req_timeout
     return WebsocketClientPolicy(**kwargs)
 
 
@@ -242,6 +251,82 @@ def _build_parser(
         help="Latch grippers to first measured (ignore policy gripper); chatter A/B",
     )
     run.add_argument(
+        "--grip-gate",
+        dest="grip_gate_enable",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help=(
+            "Opt-in: hold arm until measured gripper catches ref open/close. "
+            "Default off (legacy configs unchanged). Override recipe with "
+            "--grip-gate / --no-grip-gate"
+        ),
+    )
+    run.add_argument(
+        "--grip-gate-open-ready",
+        type=float,
+        default=-0.65,
+        help="Meas grip must be ≤ this after open cmd before arm may leave",
+    )
+    run.add_argument(
+        "--grip-gate-close-ready",
+        type=float,
+        default=-0.20,
+        help="Meas grip must be ≥ this after close cmd before arm may proceed",
+    )
+    run.add_argument(
+        "--grip-gate-max-hold-s",
+        type=float,
+        default=0.80,
+        help="Grip gate timeout (s); release hold to avoid deadlock",
+    )
+    run.add_argument(
+        "--grip-gate-min-open-hold-s",
+        type=float,
+        default=0.12,
+        help="Min hold after open edge even if meas already ready",
+    )
+    run.add_argument(
+        "--grip-gate-protect-open",
+        dest="grip_gate_protect_open",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Gate on closed→open edge (place). Default on when --grip-gate",
+    )
+    run.add_argument(
+        "--grip-gate-protect-close",
+        dest="grip_gate_protect_close",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="Gate on open→close edge (grasp). Default off (avoids ball-side dwell)",
+    )
+    run.add_argument(
+        "--grip-soft",
+        dest="grip_soft_enable",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="Opt-in soft-close: clamp crush when meas saturates (tube hold). Default off",
+    )
+    run.add_argument(
+        "--grip-soft-close-slack",
+        type=float,
+        default=0.05,
+        help="Max cmd lead over measured toward more-closed (rad)",
+    )
+    run.add_argument(
+        "--grip-soft-left",
+        dest="grip_soft_left",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Apply soft-close to left gripper (tube). Default on when --grip-soft",
+    )
+    run.add_argument(
+        "--grip-soft-right",
+        dest="grip_soft_right",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="Apply soft-close to right gripper. Default off",
+    )
+    run.add_argument(
         "--prefix-frames",
         type=int,
         default=4,
@@ -372,6 +457,16 @@ def _build_parser(
         action="store_true",
         help="Skip control_quality (faster; no lag/EE)",
     )
+
+    det = sub.add_parser(
+        "detail",
+        help="Per-run detail site (dropdown): speed/accuracy/stability + joint/EE curves + 3D",
+    )
+    det.add_argument("--run", type=Path, nargs="+", required=True, help="robot-live-<id> dirs")
+    det.add_argument("--out", type=Path, required=True, help="Site dir (index.html + runs/*.json)")
+    det.add_argument("--title", default="fasterVLA 每轮明细")
+    det.add_argument("--hz", type=float, default=25.0, help="Curve downsample rate")
+    det.add_argument("--urdf", type=Path, default=None)
     return p
 
 
@@ -754,6 +849,32 @@ def _run_loop(args: argparse.Namespace) -> int:
             lead_hold_during_blend=bool(args.lead_hold_during_blend),
             lead_closed_grip_max_lead_rad=args.lead_closed_grip_max_lead_rad,
             hold_gripper=bool(args.hold_gripper),
+            grip_gate_enable=bool(getattr(args, "grip_gate_enable", False)),
+            grip_gate_closed_threshold=float(
+                getattr(args, "grip_gate_closed_threshold", -0.39)
+            ),
+            grip_gate_open_ready=float(getattr(args, "grip_gate_open_ready", -0.65)),
+            grip_gate_close_ready=float(getattr(args, "grip_gate_close_ready", -0.20)),
+            grip_gate_max_hold_s=float(getattr(args, "grip_gate_max_hold_s", 0.80)),
+            grip_gate_min_open_hold_s=float(
+                getattr(args, "grip_gate_min_open_hold_s", 0.12)
+            ),
+            grip_gate_protect_open=bool(
+                getattr(args, "grip_gate_protect_open", True)
+            ),
+            grip_gate_protect_close=bool(
+                getattr(args, "grip_gate_protect_close", False)
+            ),
+            grip_gate_edge_hysteresis=float(
+                getattr(args, "grip_gate_edge_hysteresis", 0.06)
+            ),
+            grip_soft_enable=bool(getattr(args, "grip_soft_enable", False)),
+            grip_soft_close_slack=float(getattr(args, "grip_soft_close_slack", 0.05)),
+            grip_soft_contact_threshold=float(
+                getattr(args, "grip_soft_contact_threshold", -0.45)
+            ),
+            grip_soft_left=bool(getattr(args, "grip_soft_left", True)),
+            grip_soft_right=bool(getattr(args, "grip_soft_right", False)),
             execution_prefix_frames=int(args.prefix_frames),
             execution_buffer_frames=int(args.buffer_frames),
             arm_chunk_filter=str(args.arm_chunk_filter),
@@ -783,6 +904,34 @@ def _run_loop(args: argparse.Namespace) -> int:
                     "lead_hold_during_blend": bool(args.lead_hold_during_blend),
                     "lead_closed_grip_max_lead_rad": args.lead_closed_grip_max_lead_rad,
                     "hold_gripper": bool(args.hold_gripper),
+                    "grip_gate_enable": bool(getattr(args, "grip_gate_enable", False)),
+                    "grip_gate_open_ready": float(
+                        getattr(args, "grip_gate_open_ready", -0.65)
+                    ),
+                    "grip_gate_close_ready": float(
+                        getattr(args, "grip_gate_close_ready", -0.20)
+                    ),
+                    "grip_gate_max_hold_s": float(
+                        getattr(args, "grip_gate_max_hold_s", 0.80)
+                    ),
+                    "grip_gate_min_open_hold_s": float(
+                        getattr(args, "grip_gate_min_open_hold_s", 0.12)
+                    ),
+                    "grip_gate_protect_open": bool(
+                        getattr(args, "grip_gate_protect_open", True)
+                    ),
+                    "grip_gate_protect_close": bool(
+                        getattr(args, "grip_gate_protect_close", False)
+                    ),
+                    "grip_gate_edge_hysteresis": float(
+                        getattr(args, "grip_gate_edge_hysteresis", 0.06)
+                    ),
+                    "grip_soft_enable": bool(getattr(args, "grip_soft_enable", False)),
+                    "grip_soft_close_slack": float(
+                        getattr(args, "grip_soft_close_slack", 0.05)
+                    ),
+                    "grip_soft_left": bool(getattr(args, "grip_soft_left", True)),
+                    "grip_soft_right": bool(getattr(args, "grip_soft_right", False)),
                     "prefix_frames": int(args.prefix_frames),
                     "buffer_frames": int(args.buffer_frames),
                     "arm_chunk_filter": str(args.arm_chunk_filter),
@@ -859,8 +1008,34 @@ def _run_loop(args: argparse.Namespace) -> int:
     finally:
         if flusher is not None:
             flusher.stop()
+        # Retry final flush even if InferenceLoop.close was interrupted mid-write.
         if recorder is not None:
-            recorder.close()
+            try:
+                out = recorder.close()
+                print(
+                    json.dumps(
+                        {
+                            "trace_closed": True,
+                            "trace_dir": str(out),
+                            "trace_drops": recorder.drops,
+                            "trace_ticks": recorder.total_ticks,
+                            "periodic_flushes": flusher.flush_count if flusher else 0,
+                        },
+                        ensure_ascii=False,
+                    ),
+                    flush=True,
+                )
+            except BaseException as exc:
+                print(
+                    json.dumps(
+                        {
+                            "trace_close_error": f"{type(exc).__name__}: {exc}",
+                            "trace_ticks": recorder.total_ticks,
+                        },
+                        ensure_ascii=False,
+                    ),
+                    flush=True,
+                )
         if platform is not None:
             platform.close()
         if backend is not None:
@@ -970,6 +1145,14 @@ def main(argv: list[str] | None = None) -> int:
                 control=not bool(args.no_control),
                 urdf=args.urdf,
             )
+            return 0
+        if args.cmd == "detail":
+            from fastervla.deploy.analysis.detail_page import build_detail_site
+
+            out = build_detail_site(
+                list(args.run), args.out, title=args.title, hz=args.hz, urdf=args.urdf
+            )
+            print(f"wrote {out / 'index.html'}", flush=True)
             return 0
         raise SystemExit(f"unknown command {args.cmd}")
     except KeyboardInterrupt:

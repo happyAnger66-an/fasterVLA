@@ -7,3 +7,7 @@ dist/
 build/
 .ruff_cache/
 results/
+
+# Generated per-run detail payloads (rebuild via fastervla-deploy detail)
+docs/daily-*/runs/runs/
+docs/daily-*/runs/plotly-*.min.js

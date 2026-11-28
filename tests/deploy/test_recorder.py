@@ -484,6 +484,54 @@ def test_inference_loop_writes_robot_live_traces(tmp_path: Path) -> None:
         assert np.any(ctl["tracker_status"] == 1) or np.allclose(ref, cmd)
 
 
+# 用例: 写盘中途失败时 sealed 回队，随后 close 能重试出完整 trace（Ctrl+C 场景）
+def test_flush_interrupt_requeues_and_retry_keeps_full_trace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import fastervla.deploy.client.recorder as recorder_mod
+
+    out = tmp_path / "robot-live-intr"
+    rec = TraceRecorder(out, capacity_ticks=64, horizon=30)
+    for i in range(20):
+        _tick(rec, i * 0.01)
+
+    calls = {"n": 0}
+    real_savez = recorder_mod._atomic_savez
+
+    def boom(path: Path, **arrays: object) -> None:
+        calls["n"] += 1
+        if calls["n"] == 1 and path.name.startswith("control_trace"):
+            raise KeyboardInterrupt()
+        real_savez(path, **arrays)
+
+    monkeypatch.setattr(recorder_mod, "_atomic_savez", boom)
+    with pytest.raises(KeyboardInterrupt):
+        rec.flush()
+    assert not rec._closed
+    assert rec.total_ticks == 20
+
+    monkeypatch.setattr(recorder_mod, "_atomic_savez", real_savez)
+    rec.close()
+    ctl = np.load(out / "control_trace.npz")
+    assert ctl["monotonic_s"].shape[0] == 20
+    assert (out / "robot_bridge_report.json").is_file()
+
+
+# 用例: 损坏的 control_trace.npz 被隔离，不影响后续 flush 追加
+def test_load_corrupt_control_trace_quarantined(tmp_path: Path) -> None:
+    out = tmp_path / "robot-live-corrupt"
+    out.mkdir(parents=True)
+    bad = out / "control_trace.npz"
+    bad.write_bytes(b"not-a-real-npz")
+    rec = TraceRecorder(out, capacity_ticks=16, horizon=30)
+    _tick(rec, 1.0)
+    rec.close()
+    assert (out / "control_trace.npz").is_file()
+    assert (out / "control_trace.npz.corrupt").is_file()
+    ctl = np.load(out / "control_trace.npz")
+    assert ctl["monotonic_s"].shape[0] == 1
+
+
 # 用例: aux 列（实测速度/时间戳/耗时/饱和）写盘；缺省为 NaN；追加到旧 trace 时补 NaN
 def test_recorder_aux_tick_columns(tmp_path: Path) -> None:
     out_dir = tmp_path / "robot-live-aux"
