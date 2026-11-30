@@ -13,8 +13,16 @@ from typing import Any
 
 import numpy as np
 
-from fastervla.deploy.analysis.control_quality import GRIP_CLOSED, _phase_labels, _policy24
+from fastervla.deploy.analysis.control_quality import (
+    G2_ARM_R_VEL_LIMIT_RAD_S,
+    GRIP_CLOSED,
+    PHASE_NAMES,
+    VEL_LIMIT_UTIL_TARGET,
+    _phase_labels,
+    _policy24,
+)
 from fastervla.deploy.analysis.report import report_run
+from fastervla.deploy.analysis.speed_benchmarks import TRAIN_BEST, pick_deploy_best
 from fastervla.deploy.client.io.layout import COMMAND_INDICES
 
 # Bundled next to index.html (no CDN). Copied by build_detail_site from repo/docs assets.
@@ -151,6 +159,90 @@ def _ee_series(
     return out
 
 
+_ARM_R_CMD = slice(12, 19)
+# Below this the arm is parked/dwelling; excluded from speed stats so p50 is not ~0.
+_MOVING_RAD_S = 0.2
+
+
+def _speed_stats(v: np.ndarray) -> dict[str, float | None]:
+    v = np.asarray(v, dtype=np.float64)
+    v = v[np.isfinite(v)]
+    if not v.size:
+        return {"p50": None, "mean": None, "p95": None}
+    return {"p50": float(np.median(v)), "mean": float(np.mean(v)), "p95": float(np.percentile(v, 95))}
+
+
+def _joint_speed_series(
+    ctl: dict[str, np.ndarray],
+    t: np.ndarray,
+    phase: np.ndarray,
+    idx: np.ndarray,
+) -> dict[str, Any]:
+    """Right-arm fastest-joint speed vs its URDF limit, per tick and per phase.
+
+    Downsampled by block-max (not decimation) so short peaks near the limit survive.
+    """
+    cmd = np.asarray(ctl["command21"], dtype=np.float64)[:, _ARM_R_CMD]
+    dt = float(np.median(np.diff(t))) if t.size > 1 else 0.01
+    lim = np.asarray(G2_ARM_R_VEL_LIMIT_RAD_S, dtype=np.float64)
+    v_cmd = np.abs(np.gradient(cmd, dt, axis=0))
+    spd = v_cmd.max(axis=1)
+    jmax = v_cmd.argmax(axis=1)
+    util = (v_cmd / lim).max(axis=1)
+    jutil = (v_cmd / lim).argmax(axis=1)
+
+    qd24 = ctl.get("measured_velocity24")
+    m_sl = [int(COMMAND_INDICES[c]) for c in range(12, 19)]
+    spd_meas = None
+    if qd24 is not None:
+        qd = np.abs(np.asarray(qd24, dtype=np.float64)[:, m_sl])
+        if np.all(np.isfinite(qd)) and qd.shape[0] == cmd.shape[0]:
+            spd_meas = qd.max(axis=1)
+
+    bounds = np.append(idx, t.size)
+    pick = np.array([lo + int(np.argmax(spd[lo:hi])) for lo, hi in zip(bounds[:-1], bounds[1:])])
+    pick_u = np.array([lo + int(np.argmax(util[lo:hi])) for lo, hi in zip(bounds[:-1], bounds[1:])])
+    util_blk = util[pick_u]
+    meas_blk = (
+        None if spd_meas is None
+        else np.array([float(spd_meas[lo:hi].max()) for lo, hi in zip(bounds[:-1], bounds[1:])])
+    )
+
+    moving = spd >= _MOVING_RAD_S
+    phases: dict[str, Any] = {}
+    for name in (*PHASE_NAMES, "all"):
+        m = moving if name == "all" else moving & (phase == name)
+        n = int(m.sum())
+        block: dict[str, Any] = {
+            "n": n,
+            "time_frac": float(np.mean(phase == name)) if name != "all" else 1.0,
+            "speed": _speed_stats(spd[m]),
+            "limit": _speed_stats(lim[jmax[m]]),
+            "util": _speed_stats(util[m]),
+            "util_ge_target_frac": float(np.mean(util[m] >= VEL_LIMIT_UTIL_TARGET)) if n else None,
+            "meas_speed": _speed_stats(spd_meas[m]) if spd_meas is not None else None,
+        }
+        if n:
+            u, c = np.unique(jutil[m], return_counts=True)
+            k = int(np.argmax(c))
+            block["bottleneck_joint"] = int(u[k]) + 1
+            block["bottleneck_share"] = float(c[k] / n)
+        phases[name] = block
+
+    return {
+        "speed": _r(spd[pick], 3),
+        "limit": _r(lim[jmax[pick]], 2),
+        "joint": [int(j) + 1 for j in jmax[pick]],
+        "util": _r(util_blk, 3),
+        "util_joint": [int(j) + 1 for j in jutil[pick_u]],
+        "meas_speed": None if meas_blk is None else _r(meas_blk, 3),
+        "limits_rad_s": list(G2_ARM_R_VEL_LIMIT_RAD_S),
+        "util_target": VEL_LIMIT_UTIL_TARGET,
+        "moving_rad_s": _MOVING_RAD_S,
+        "phases": phases,
+    }
+
+
 def export_run_detail(
     run_dir: str | Path,
     *,
@@ -170,7 +262,8 @@ def export_run_detail(
     idx = np.arange(0, t.size, stride)
     ts = t[idx] - t[0]
 
-    phase = _phase_labels(cmd[:, 20], t)[idx]
+    phase_full = _phase_labels(cmd[:, 20], t)
+    phase = phase_full[idx]
     actions = []
     for col, name in _ACTION_COLS:
         mcol = int(COMMAND_INDICES[col])
@@ -221,6 +314,7 @@ def export_run_detail(
             "actions": actions,
             "events": events,
             "ee": _ee_series(meas, ref, idx, urdf),
+            "jspeed": _joint_speed_series(ctl, t, phase_full, idx),
         },
     }
 
@@ -282,11 +376,16 @@ def build_detail_site(
         print(f"detail {run_id}", flush=True)
     rows = sorted(manifest.values(), key=lambda r: r["run"])
     manifest_p.write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8")
+    bench = {
+        "train": TRAIN_BEST,
+        "deploy": pick_deploy_best(rows),
+    }
     _ensure_plotly_asset(out)
     html = (
         _TEMPLATE.replace("__TITLE__", title)
         .replace("__PLOTLY__", PLOTLY_SRC)
         .replace("__MANIFEST__", json.dumps(rows, ensure_ascii=False))
+        .replace("__SPEED_BENCH__", json.dumps(bench, ensure_ascii=False))
         .replace("__BUILT__", datetime.now().strftime("%Y-%m-%d %H:%M"))
     )
     (out / "index.html").write_text(html, encoding="utf-8")
@@ -330,7 +429,7 @@ _TEMPLATE = r"""<!DOCTYPE html>
 <title>__TITLE__</title>
 <script src="__PLOTLY__"></script>
 <style>
-:root { --bg:#f6f4ef; --card:#fffdf8; --ink:#1c1916; --muted:#6b645c; --line:#ddd4c6;
+:root { --bg:#f6f4ef; --card:#fffdf8; --ink:#1c1916; --muted:#6b645c; --line:#ddd4c6; --ok:#0f6b5c; --warn:#9a3412;
   --accent:#0f6b5c; --warn:#9a3412; --hi:#fff3d6;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --sans: "IBM Plex Sans","Noto Sans SC","PingFang SC",sans-serif; }
@@ -353,10 +452,22 @@ th { background:#efe7da; }
 tr.sel { background:var(--hi); }
 tr.click { cursor:pointer; }
 .bad { background:#fde8dc; color:var(--warn); font-weight:600; }
+.best { background:#d8f3e7; color:var(--ok); font-weight:600; }
 .good { background:#d8f3e7; color:var(--accent); font-weight:600; }
+/* 总表「各列最优」分色（同一列同色） */
+.b-bpm { background:#c7e9f5; color:#075985; font-weight:600; }
+.b-first { background:#d8f3e7; color:#0f6b5c; font-weight:600; }
+.b-seek { background:#fde68a; color:#92400e; font-weight:600; }
+.b-carry { background:#fed7aa; color:#9a3412; font-weight:600; }
+.b-cycle { background:#ddd6fe; color:#5b21b6; font-weight:600; }
+.b-lag { background:#e5e7eb; color:#374151; font-weight:600; }
+.b-contour { background:#bbf7d0; color:#166534; font-weight:600; }
+.b-grip { background:#fbcfe8; color:#9d174d; font-weight:600; }
+.b-empty { background:#a7f3d0; color:#065f46; font-weight:600; }
 .scroll { overflow:auto; border:1px solid var(--line); border-radius:10px; }
 .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(310px,1fr)); gap:8px; }
 .plot { background:var(--card); border:1px solid var(--line); border-radius:8px; height:220px; }
+.plot.tallish { height:280px; }
 .plot.tall { height:520px; }
 .plot.mid { height:300px; }
 .three { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
@@ -372,7 +483,7 @@ code { font-family:var(--mono); font-size:0.92em; }
 
 <h2>全部轮次</h2>
 <div class="scroll"><table id="all"></table></div>
-<p class="note">点击行或用下拉框切换。找球=松→夹，搬运=夹→放，周期=松→松（p50，秒）；lag ms；轮廓/合爪 EE mm。</p>
+<p class="note">点击行或用下拉框切换。找球=松→夹，搬运=夹→放，周期=松→松（p50，秒）；lag ms；轮廓/合爪 EE mm。分色高亮=该列最优（bpm/first 越大越好，其余越小越好；并列均亮）。</p>
 
 <div class="bar"><b>当前轮次</b><select id="sel"></select><span id="status" class="note"></span></div>
 
@@ -380,8 +491,17 @@ code { font-family:var(--mono); font-size:0.92em; }
 
 <h2>1. 速度</h2>
 <div class="scroll"><table id="speed"></table></div>
+<p class="note" id="speedGapNote"></p>
+<div class="scroll"><table id="speedGap"></table></div>
 <h3>逐球</h3>
 <div class="scroll"><table id="balls"></table></div>
+<h3>右臂最快关节速度 vs URDF 限速</h3>
+<p class="note">上图：彩色实线=下发指令里<strong>当前最快关节</strong>的 |q̇|（按阶段着色）· 黑色阶梯线=<strong>该时刻最快关节自己的</strong> 运控限速（J1–J7 = 3.3 / 3.3 / 5.0 / 5.0 / 5.0 / 5.0 / 5.0，来自 MC <code>right_arm.yaml</code>；最快关节一换黑线就跳）· 浅灰线=实测最快 |q̇|。图顶标注每球找球 / 搬运耗时。<br>
+下图：限速利用率 = max<sub>i</sub>(|q̇<sub>i</sub>|/限速<sub>i</sub>)。「离限速最近」和「绝对速度最大」可以不是同一个关节，提速空间看这张。虚线 80% 目标，红线 100%。悬停可看当前最快关节编号。<br>
+下表只统计运动中的帧（|q̇|≥<span id="jsMoving"></span> rad/s），停顿帧不计入；降采样取窗口内最大值。</p>
+<div id="jsSpeed" class="plot tallish"></div>
+<div id="jsUtil" class="plot"></div>
+<div class="scroll"><table id="jsStats"></table></div>
 
 <h2>2. 精度</h2>
 <div class="scroll"><table id="acc"></table></div>
@@ -401,16 +521,28 @@ code { font-family:var(--mono); font-size:0.92em; }
 <div id="eeL" class="grid" style="margin-top:8px"></div>
 
 <h2>6. 左右夹爪 3D 轨迹</h2>
-<p class="note">实线=实测（按阶段着色：找球/夹取/搬运/放球）· 虚线=期望 · ▲合爪 ▼松爪。可拖动旋转、滚轮缩放。</p>
+<p class="note">实线=实测（按阶段着色：找球/夹取/搬运/放球）· 浅灰实线=期望 · ▲合爪 ▼松爪。可拖动旋转、滚轮缩放。</p>
 <div class="three"><div id="p3R" class="plot tall"></div><div id="p3L" class="plot tall"></div></div>
 </main>
 
 <script>
 const MANIFEST = __MANIFEST__;
+const SPEED_BENCH = __SPEED_BENCH__;
 const PHASE_COLOR = {seek:"#2563eb", grasp:"#16a34a", carry:"#ea580c", place:"#9333ea"};
 const PHASE_CN = {seek:"找球", grasp:"夹取", carry:"搬运", place:"放球"};
 const f = (v, nd=2) => (v===null||v===undefined||Number.isNaN(v)) ? "—" : Number(v).toFixed(nd);
 const pc = (v) => (v===null||v===undefined) ? "—" : (100*v).toFixed(0)+"%";
+const gapTxt = (g) => {
+  if (!g || g.abs===null||g.abs===undefined) return "—";
+  const sign = g.abs>0 ? "+" : "";
+  return sign+Number(g.abs).toFixed(2)+"s ("+sign+Number(g.pct).toFixed(0)+"%)";
+};
+const gapCls = (g) => {
+  if (!g || g.abs===null||g.abs===undefined) return "";
+  if (g.abs > 0.05) return "bad";
+  if (g.abs < -0.05) return "best";
+  return "";
+};
 const cache = {};
 
 function tableHTML(head, rows) {
@@ -420,14 +552,52 @@ function tableHTML(head, rows) {
       return "<td>"+x+"</td>";}).join("")+"</tr>").join("")+"</tbody>";
 }
 
+function _nums(key) {
+  return MANIFEST.map(r => r[key]).filter(v => v!=null && !Number.isNaN(Number(v))).map(Number);
+}
+function _bestHi(key, mode) {
+  // mode: "max" | "min" — 返回最优值；并列均高亮
+  const xs = _nums(key);
+  if (!xs.length) return null;
+  return mode==="max" ? Math.max(...xs) : Math.min(...xs);
+}
+function _eq(a, b) {
+  if (a==null || b==null) return false;
+  return Math.abs(Number(a)-Number(b)) < 1e-9;
+}
+function _cell(v, text, best, clsBest, clsBad) {
+  if (best!=null && _eq(v, best)) return {v:text, cls:clsBest};
+  if (clsBad) return {v:text, cls:clsBad};
+  return text;
+}
+
 function renderAll(cur) {
   const head = ["run","tag","tracker","κ","n","bpm","first","找球","搬运","周期","lag","轮廓","合爪","empty","trace"];
+  const hi = {
+    bpm: _bestHi("bpm","max"),
+    first: _bestHi("first","max"),
+    seek: _bestHi("seek","min"),
+    carry: _bestHi("carry","min"),
+    cycle: _bestHi("cycle","min"),
+    lag: _bestHi("lag","min"),
+    contour: _bestHi("contour","min"),
+    grip: _bestHi("grip","min"),
+    empty: _bestHi("empty","min"),
+  };
   const rows = MANIFEST.map(r => ({
     cls: "click"+(r.run===cur?" sel":""), attr: ' data-run="'+r.run+'"',
-    c: [r.run, r.tag||"", r.tracker||"", f(r.kappa,2), r.n??"—", f(r.bpm,1),
-        {v:pc(r.first), cls: r.first!=null && r.first<0.9 ? "bad":""},
-        f(r.seek), f(r.carry), f(r.cycle), f(r.lag,0), f(r.contour,1), f(r.grip,1),
-        {v:r.empty??"—", cls: r.empty>0?"bad":""},
+    c: [r.run, r.tag||"", r.tracker||"", f(r.kappa,2), r.n??"—",
+        _cell(r.bpm, f(r.bpm,1), hi.bpm, "b-bpm"),
+        _cell(r.first, pc(r.first), hi.first, "b-first",
+              (r.first!=null && r.first<0.9) ? "bad" : ""),
+        _cell(r.seek, f(r.seek), hi.seek, "b-seek"),
+        _cell(r.carry, f(r.carry), hi.carry, "b-carry"),
+        _cell(r.cycle, f(r.cycle), hi.cycle, "b-cycle"),
+        _cell(r.lag, f(r.lag,0), hi.lag, "b-lag"),
+        _cell(r.contour, f(r.contour,1), hi.contour, "b-contour"),
+        _cell(r.grip, f(r.grip,1), hi.grip, "b-grip"),
+        _cell(r.empty, r.empty??"—", hi.empty, "b-empty",
+              (r.empty>0) ? "bad" : ""),
         {v:r.trace||"—", cls: r.trace==="残缺"?"bad":""}]}));
   const el = document.getElementById("all");
   el.innerHTML = tableHTML(head, rows);
@@ -453,6 +623,32 @@ function renderTables(D) {
     [{c:["找球（松→夹）", ...dist(D.speed.release_to_grasp)]},
      {c:["搬运（夹→放）", ...dist(D.speed.grasp_to_place)]},
      {c:["周期（松→松）", ...dist(D.speed.release_to_release)]}]);
+
+  // gap vs 训练最优（采集 ep174）+ 实测最优（manifest 一次成功率≥90% · 周期最短）
+  const train = (SPEED_BENCH && SPEED_BENCH.train) || {};
+  const deploy = (SPEED_BENCH && SPEED_BENCH.deploy) || {};
+  const curSeek = (D.speed.release_to_grasp||{}).p50;
+  const curCarry = (D.speed.grasp_to_place||{}).p50;
+  const curCycle = (D.speed.release_to_release||{}).p50;
+  const mkGap = (cur, ref) => {
+    if (cur==null || ref==null || Number(ref)===0) return null;
+    const abs = Number(cur)-Number(ref);
+    return {abs, pct: 100*abs/Number(ref)};
+  };
+  const gapRows = [
+    ["找球", curSeek, train.seek, deploy.seek],
+    ["搬运", curCarry, train.carry, deploy.carry],
+    ["周期", curCycle, train.cycle, deploy.cycle],
+  ].map(([lab, cur, tr, dep]) => {
+    const gt = mkGap(cur, tr), gd = mkGap(cur, dep);
+    return {c:[lab, f(cur), f(tr), {v:gapTxt(gt), cls:gapCls(gt)}, f(dep), {v:gapTxt(gd), cls:gapCls(gd)}]};
+  });
+  document.getElementById("speedGap").innerHTML = tableHTML(
+    ["阶段","本场 p50","训练最优","gap","实测最优","gap"], gapRows);
+  document.getElementById("speedGapNote").textContent =
+    "gap = 本场 − 对照（+更慢 / −更快）。训练最优："+(train.name||"ep174")+
+    "（找球 "+f(train.seek)+" / 搬运 "+f(train.carry)+" / 周期 "+f(train.cycle)+"）· 实测最优："+
+    (deploy.name||"—")+"（找球 "+f(deploy.seek)+" / 搬运 "+f(deploy.carry)+" / 周期 "+f(deploy.cycle)+"）";
 
   const seekM = {};
   (D.speed.seek_motion||[]).forEach(m => seekM[m.ball_i] = m);
@@ -559,6 +755,89 @@ function renderEE(S) {
   });
 }
 
+function phaseTraces(S, y, extra) {
+  return Object.keys(PHASE_COLOR).map(ph => {
+    const Y = y.map((v, i) => (S.phase[i]===ph || (i>0 && S.phase[i-1]===ph)) ? v : null);
+    return Object.assign({x:S.t, y:Y, mode:"lines", name:PHASE_CN[ph], line:{color:PHASE_COLOR[ph], width:1.3}, connectgaps:false}, extra||{});
+  });
+}
+
+function ballSegAnnots(balls) {
+  // 每球找球 / 搬运耗时：找球标在图顶第一行，搬运标在第二行，避免重叠。
+  const an = [];
+  (balls||[]).forEach(p => {
+    const i = p.i;
+    if (p.t_grasp!=null && p.release_to_grasp_s!=null && p.release_to_grasp_s>0) {
+      const t0 = p.t_grasp - p.release_to_grasp_s;
+      an.push({x:(t0+p.t_grasp)/2, xref:"x", y:1.12, yref:"paper",
+        text:"#"+i+" 找 "+f(p.release_to_grasp_s),
+        showarrow:false, font:{size:9, color:PHASE_COLOR.seek, family:"sans-serif"},
+        bgcolor:"rgba(255,253,248,0.9)", borderpad:1, yanchor:"middle"});
+    }
+    if (p.t_grasp!=null && p.t_release!=null && p.grasp_to_place_s!=null && p.grasp_to_place_s>0) {
+      an.push({x:(p.t_grasp+p.t_release)/2, xref:"x", y:1.04, yref:"paper",
+        text:"#"+i+" 搬 "+f(p.grasp_to_place_s),
+        showarrow:false, font:{size:9, color:PHASE_COLOR.carry, family:"sans-serif"},
+        bgcolor:"rgba(255,253,248,0.9)", borderpad:1, yanchor:"middle"});
+    }
+  });
+  return an;
+}
+
+function renderJointSpeed(S, balls) {
+  const J = S.jspeed;
+  const ids = ["jsSpeed","jsUtil"];
+  if (!J) {
+    ids.forEach(id => document.getElementById(id).innerHTML = '<p class="note" style="padding:12px">本 run 明细未含关节速度序列，需重新导出。</p>');
+    document.getElementById("jsStats").innerHTML = "";
+    return;
+  }
+  document.getElementById("jsMoving").textContent = f(J.moving_rad_s, 1);
+  const shapes = eventShapes(S);
+  const hover = J.speed.map((v, i) => "最快 J"+J.joint[i]+"  |q̇|="+f(v,2)+"  其限速="+f(J.limit[i],2)+" rad/s  util="+pc(J.util[i]));
+  const limHover = J.limit.map((v, i) => "J"+J.joint[i]+" 限速 "+f(v,2)+" rad/s（当前最快关节）");
+  const sp = phaseTraces(S, J.speed, {text:hover, hoverinfo:"x+text"});
+  if (J.meas_speed) sp.unshift({x:S.t, y:J.meas_speed, mode:"lines", name:"实测", line:{color:"#cbd5e1", width:1}, hoverinfo:"skip"});
+  const limMoving = J.limit.map((v, i) => J.speed[i] >= J.moving_rad_s ? v : null);
+  sp.push({x:S.t, y:limMoving, mode:"lines", name:"当前最快关节的限速",
+    line:{color:"#111827", width:1.4, shape:"hv"}, text:limHover, hoverinfo:"x+text"});
+  const ymax = Math.max(4.5, ...J.speed.filter(v=>v!=null), ...(J.meas_speed||[]).filter(v=>v!=null))*1.05;
+  const an = ballSegAnnots(balls);
+  const leg = {showlegend:true, legend:{orientation:"h", x:0, y:1.22, font:{size:10}}};
+  const d1 = document.getElementById("jsSpeed"), d2 = document.getElementById("jsUtil");
+  Plotly.newPlot(d1, sp, LAYOUT("最快关节 |q̇| vs 其 URDF 限速 (rad/s) · 黑线随最快关节切换",
+    Object.assign({shapes, annotations:an, margin:{l:44,r:8,t:52,b:26},
+      yaxis:{tickfont:{size:9}, rangemode:"tozero", range:[0, ymax]}}, leg)), CFG);
+  const tgt = J.util_target ?? 0.8;
+  const ush = shapes.concat([
+    {type:"line", xref:"paper", x0:0, x1:1, y0:tgt, y1:tgt, line:{color:"#6b7280", width:1, dash:"dash"}},
+    {type:"line", xref:"paper", x0:0, x1:1, y0:1, y1:1, line:{color:"#dc2626", width:1.2}},
+  ]);
+  // 利用率的瓶颈关节可能 ≠ 绝对速度最快关节
+  const uj = J.util_joint || J.joint;
+  const uHover = J.util.map((v, i) => "util="+pc(v)+"  瓶颈 J"+uj[i]+"（|q̇|/限速最大，可≠最快关节）");
+  Plotly.newPlot(d2, phaseTraces(S, J.util, {text:uHover, hoverinfo:"x+text"}),
+    LAYOUT("限速利用率 max(|q̇ᵢ|/限速ᵢ) · 瓶颈关节可与最快关节不同",
+      {shapes:ush, margin:{l:44,r:8,t:36,b:26},
+       yaxis:{tickfont:{size:9}, tickformat:".0%", rangemode:"tozero"}}), CFG);
+  linkX([d1, d2]);
+
+  const P = J.phases||{};
+  const st = (x) => x ? [f(x.p50,2), f(x.mean,2), f(x.p95,2)] : ["—","—","—"];
+  const ust = (x) => x ? [pc(x.p50), pc(x.mean), {v:pc(x.p95), cls: x.p95!=null && x.p95>1 ? "bad" : ""}] : ["—","—","—"];
+  document.getElementById("jsStats").innerHTML = tableHTML(
+    ["阶段","时间占比","最快 |q̇| p50","mean","p95","对应限速 p50","利用率 p50","mean","p95","gap p95","≥80% 占比","瓶颈关节","实测 |q̇| p50/p95"],
+    ["seek","grasp","carry","place","all"].map(k => { const x = P[k]||{};
+      const u95 = x.util && x.util.p95;
+      return {cls: k==="all" ? "sel" : "", c:[
+        k==="all" ? "全程" : '<span style="color:'+PHASE_COLOR[k]+'">●</span> '+PHASE_CN[k],
+        pc(x.time_frac), ...st(x.speed), f(x.limit && x.limit.p50, 2), ...ust(x.util),
+        u95==null ? "—" : {v:pc(1-u95), cls: u95>0.95 ? "bad" : (u95<0.7 ? "best" : "")},
+        pc(x.util_ge_target_frac),
+        x.bottleneck_joint ? "J"+x.bottleneck_joint+" ("+pc(x.bottleneck_share)+")" : "—",
+        x.meas_speed ? f(x.meas_speed.p50,2)+" / "+f(x.meas_speed.p95,2) : "—"]}; }));
+}
+
 function render3D(S) {
   ["R","L"].forEach(side => {
     const div = document.getElementById("p3"+side);
@@ -573,7 +852,7 @@ function render3D(S) {
       }
       traces.push({type:"scatter3d", mode:"lines", x:X, y:Y, z:Z, name:"实测·"+PHASE_CN[ph], line:{color:PHASE_COLOR[ph], width:4}});
     });
-    traces.push({type:"scatter3d", mode:"lines", x:E.ref[0], y:E.ref[1], z:E.ref[2], name:"期望", line:{color:"#9ca3af", width:2, dash:"dash"}});
+      traces.push({type:"scatter3d", mode:"lines", x:E.ref[0], y:E.ref[1], z:E.ref[2], name:"期望", line:{color:"#c4c9d1", width:2}});
     const at = (tq) => { let i = S.t.findIndex(v=>v>=tq); return i<0 ? S.t.length-1 : i; };
     ["t_grasp","t_release"].forEach((key, k) => {
       const X=[],Y=[],Z=[],T=[];
@@ -625,7 +904,7 @@ async function select(run) {
   try {
     const D = await loadRun(run);
     renderTables(D);
-    renderJoints(D.series); renderEE(D.series); render3D(D.series);
+    renderJointSpeed(D.series, (D.speed||{}).per_ball); renderJoints(D.series); renderEE(D.series); render3D(D.series);
     st.textContent = "采样 "+f(D.series.hz,0)+" Hz · "+D.series.t.length+" 点";
     history.replaceState(null, "", "#"+run);
   } catch (e) { st.textContent = "加载失败: "+e; }

@@ -13,14 +13,24 @@ import yaml
 
 @dataclass
 class GripperNoSkip:
-    """Dense-sample around gripper open/close; do not velocity-skip through it."""
+    """Dense-sample around gripper events; do not velocity-skip through them."""
 
     dims: list[int] = field(default_factory=lambda: [22, 23])
     delta: float = 0.02
-    # Half-width in seconds (±window_s around each gripper change), like deploy contact.
-    window_s: float = 1.5
+    # Preferred: ±window_frames around each event (deploy contact_window style).
+    window_frames: int | None = 8
+    # Legacy half-width in seconds; used only when window_frames is None.
+    window_s: float | None = None
+    # Optional per-event overrides (None → window_frames).
+    close_window_frames: int | None = None
+    open_window_frames: int | None = None
+    # Asymmetric open (None → open_window_frames / window_frames). Larger pre
+    # decelerates the arm before release (anti-throw).
+    open_pre_frames: int | None = None
+    open_post_frames: int | None = None
+    # any = deploy contact_mask (close+open); close; open.
+    mode: str = "any"
     enabled: bool = True
-
 
 @dataclass
 class JointVelocityLimits:
@@ -52,10 +62,24 @@ def load_joint_velocity_limits(path: str | Path) -> JointVelocityLimits:
     grip_raw = data.get("gripper_no_skip") or {}
     if not isinstance(grip_raw, dict):
         raise TypeError("gripper_no_skip must be a mapping when present")
+    window_frames_raw = grip_raw.get("window_frames", None)
+    window_s_raw = grip_raw.get("window_s", None)
+    if window_frames_raw is None and window_s_raw is None:
+        window_frames_raw = 8
+    def _opt_int(key: str) -> int | None:
+        raw = grip_raw.get(key, None)
+        return None if raw is None else int(raw)
+
     gripper_no_skip = GripperNoSkip(
         dims=[int(d) for d in grip_raw.get("dims", [22, 23])],
         delta=float(grip_raw.get("delta", 0.02)),
-        window_s=float(grip_raw.get("window_s", 1.5)),
+        window_frames=None if window_frames_raw is None else int(window_frames_raw),
+        window_s=None if window_s_raw is None else float(window_s_raw),
+        close_window_frames=_opt_int("close_window_frames"),
+        open_window_frames=_opt_int("open_window_frames"),
+        open_pre_frames=_opt_int("open_pre_frames"),
+        open_post_frames=_opt_int("open_post_frames"),
+        mode=str(grip_raw.get("mode", "any")),
         enabled=bool(grip_raw.get("enabled", True)),
     )
     return JointVelocityLimits(

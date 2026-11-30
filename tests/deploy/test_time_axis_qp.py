@@ -122,6 +122,30 @@ def test_time_axis_qp_kappa_1p4_faster_than_1p2() -> None:
     assert float(np.sum(t14.step_dt)) < float(np.sum(t12.step_dt)) * 0.98
 
 
+# 用例: v_max_scale×MC 与显式 v_max_rad_s 等价（0.85×3.3）
+# 参数: 无
+def test_time_axis_qp_v_max_scale_matches_explicit() -> None:
+    from fastervla.deploy.postprocess.retime import G2_ARM_LR_V_MAX_RAD_S, TimeAxisQP
+
+    chunk = _chunk()
+    wp = chunk.waypoints.copy()
+    wp[5:, 8] = wp[5:, 8] + 0.12
+    chunk = Chunk(waypoints=wp, model_dt=chunk.model_dt, obs_ts=chunk.obs_ts)
+    scale = 0.85
+    a = TimeAxisQP(
+        _cfg(kappa=1.2, v_max_scale=scale, v_max_rad_s=None, v_max_from_lag=False)
+    ).retime(chunk, state=_state24())
+    b = TimeAxisQP(
+        _cfg(
+            kappa=1.2,
+            v_max_rad_s=G2_ARM_LR_V_MAX_RAD_S * scale,
+            v_max_scale=None,
+            v_max_from_lag=False,
+        )
+    ).retime(chunk, state=_state24())
+    np.testing.assert_allclose(a.step_dt, b.step_dt, rtol=1e-6, atol=1e-9)
+
+
 # 用例: 大位移帧被 v_max 限速（|Δq|/dt ≤ v_max）
 # 参数: 无
 def test_time_axis_qp_velocity_limit_slows_fast_frame() -> None:

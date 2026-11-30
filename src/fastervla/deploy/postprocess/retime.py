@@ -18,6 +18,10 @@ from fastervla.core.types import Chunk, TimedChunk
 _ARM_SLICE = slice(8, 22)
 _ARM_DIM = 14
 
+# G2 MC left/right_arm.yaml: J1–J2=3.3, J3–J7=5.0. TimeAxisQP arm [8:22] = L then R.
+G2_ARM_ONE_V_MAX_RAD_S: tuple[float, ...] = (3.3, 3.3, 5.0, 5.0, 5.0, 5.0, 5.0)
+G2_ARM_LR_V_MAX_RAD_S = np.asarray(G2_ARM_ONE_V_MAX_RAD_S * 2, dtype=np.float64)
+
 
 @dataclass
 class UniformRetimer:
@@ -64,6 +68,9 @@ class TimeAxisQPConfig:
     lambda_time: float = 0.1
     lambda_acc: float = 1.0
     v_max_rad_s: float | np.ndarray | None = None
+    # Multiply MC L+R arm limits (or v_max_rad_s if set) by this factor.
+    # e.g. 0.85 → util target ~85% of MC; omit / None → no joint v_max from scale.
+    v_max_scale: float | None = None
     v_max_from_lag: bool = False
     lag_tau_s: float = 0.057
     lag_gain: float = 0.25
@@ -130,6 +137,8 @@ class TimeAxisQPConfig:
                 )
         if self.dwell_step_rad < 0:
             raise ValueError("dwell_step_rad must be >= 0")
+        if self.v_max_scale is not None and float(self.v_max_scale) <= 0:
+            raise ValueError("v_max_scale must be > 0")
 
 
 def contact_mask(
@@ -371,11 +380,18 @@ class TimeAxisQP:
     def _velocity_limit(self) -> np.ndarray:
         limit = np.full(_ARM_DIM, np.inf, dtype=np.float64)
         cfg = self.config
+        base: np.ndarray | None = None
         if cfg.v_max_rad_s is not None:
             values = np.asarray(cfg.v_max_rad_s, dtype=np.float64).reshape(-1)
             if values.shape not in ((1,), (_ARM_DIM,)):
                 raise ValueError("v_max_rad_s must be scalar or length 14")
-            limit = np.minimum(limit, np.broadcast_to(values, (_ARM_DIM,)))
+            base = np.broadcast_to(values, (_ARM_DIM,)).astype(np.float64, copy=True)
+        elif cfg.v_max_scale is not None:
+            base = G2_ARM_LR_V_MAX_RAD_S.copy()
+        if base is not None:
+            if cfg.v_max_scale is not None:
+                base = base * float(cfg.v_max_scale)
+            limit = np.minimum(limit, base)
         if cfg.v_max_from_lag:
             tau = float(cfg.lag_tau_s)
             gain = float(cfg.lag_gain)

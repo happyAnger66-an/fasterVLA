@@ -1,0 +1,83 @@
+# 相对 grip_urdf07（g2）：打开左臂 arm_hold，握稳桶后冻左臂
+# 背景：cw14s18（soft0.18+ck0.55）右爪阈值抖 ~50s 不去抓球；软夹加力像「反复立桶」。
+# 本配置退回 cw8/ck1.0/soft0.12；arm_hold 阈值加严到 -0.45，避免立桶中途就锁死。
+#   fastervla-deploy run --config configs/deploy/h7_k1p0_qp_phase_lead2_ctrl_0x4_cw8_b6_grip_urdf07_armhold.yaml --mode execute --duration-s 90 --tag Murdf07g_k10_grip_ah
+
+meta:
+  name: h7_k1p0_qp_phase_lead2_ctrl_0x4_cw8_b6_grip_urdf07_armhold
+  robot_aid: G2A0205C800352
+  machine: h7
+
+run:
+  mode: shadow
+  duration_s: 600.0
+  results_dir: results
+  flush_every_s: 30.0
+
+policy:
+  host: 127.0.0.1
+  port: 8013
+  prompt: "Put the shuttlecock into the shuttlecock tube."
+
+speed:
+  kappa: 1.0
+  kappa_max: 2.0
+  kappa_min: 1.0
+
+retimer:
+  type: qp
+  contact_kappa: 1.0
+  contact_window_frames: 8
+  contact_window_scale_kappa: true
+  contact_grip_delta: 0.08
+  transport_kappa_max: 1.0
+  prefix_lock: true
+  lock_extra_frames: 2
+
+inference:
+  tracker: lead
+  execution_prefix_frames: 0
+  execution_buffer_frames: 6
+  arm_chunk_filter: zero_phase_dct
+  arm_chunk_filter_cutoff_hz: 3.0
+  arm_interpolation: pchip
+
+lead_tracker:
+  tau_s: 0.09
+  gain: 0.35
+  max_lead_rad: 0.10
+  lead_smooth_tau_s: 0.040
+  hold_during_blend: true
+  closed_grip_max_lead_rad: 0.05
+
+grip_gate:
+  enable: true
+  closed_threshold: -0.39
+  open_ready: -0.72
+  close_ready: -0.20
+  max_hold_s: 1.00
+  min_open_hold_s: 0.22
+  edge_hysteresis: 0.06
+  protect_open: true
+  protect_close: false
+
+grip_soft:
+  enable: true
+  close_slack: 0.12
+  contact_threshold: -0.55
+  left: true
+  right: false
+
+# 183159：t=2.2s mL≈-0.45 立桶才一半就锁死（SIGINT）。arm_hold 对本任务不可用，保持关闭。
+arm_hold:
+  enable: false
+  closed_threshold: -0.45
+  open_release: -0.60
+  left: true
+  right: false
+  hold_body: false
+
+robot:
+  sdk_root: /home/agi/app/gdk
+  sdk_source_ip: 192.168.112.212
+  discovery_uri: http://192.168.112.212:2379

@@ -24,15 +24,24 @@ def _meas(grip_l: float, grip_r: float = -0.7) -> np.ndarray:
 
 def test_soft_clamps_left_crush_against_tube() -> None:
     soft = GripSoft(
-        GripSoftConfig(enable=True, close_slack=0.05, contact_threshold=-0.45, left=True)
+        GripSoftConfig(enable=True, close_slack=0.12, contact_threshold=-0.55, left=True)
     )
     out = soft.apply(_cmd(grip_l=0.0), measured24=_meas(-0.387))
-    assert abs(float(out[19]) - (-0.337)) < 1e-9
+    assert abs(float(out[19]) - (-0.267)) < 1e-9
     assert abs(float(out[20]) - (-0.7)) < 1e-9
 
 
+def test_clamps_when_meas_near_previous_threshold() -> None:
+    """Regress: meas≈-0.45 used to skip soft (threshold -0.45) and crush to 0."""
+    soft = GripSoft(
+        GripSoftConfig(enable=True, close_slack=0.12, contact_threshold=-0.55, left=True)
+    )
+    out = soft.apply(_cmd(grip_l=0.0), measured24=_meas(-0.452))
+    assert abs(float(out[19]) - (-0.332)) < 1e-9
+
+
 def test_no_clamp_before_contact() -> None:
-    soft = GripSoft(GripSoftConfig(enable=True, contact_threshold=-0.45, left=True))
+    soft = GripSoft(GripSoftConfig(enable=True, contact_threshold=-0.55, left=True))
     out = soft.apply(_cmd(grip_l=-0.10), measured24=_meas(-0.60))
     assert abs(float(out[19]) - (-0.10)) < 1e-9
 

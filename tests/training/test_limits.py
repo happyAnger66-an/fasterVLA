@@ -26,7 +26,8 @@ def test_load_joint_velocity_limits_reads_fields(tmp_limits_yaml: Path) -> None:
     assert limits.ignore_velocity_dims == []
     # Defaults when YAML omits gripper_no_skip.
     assert limits.gripper_no_skip.enabled is True
-    assert limits.gripper_no_skip.window_s == 1.5
+    assert limits.gripper_no_skip.window_frames == 8
+    assert limits.gripper_no_skip.mode == "any"
     assert limits.gripper_no_skip.dims == [22, 23]
 
 
@@ -44,7 +45,8 @@ def test_load_gripper_no_skip_override(tmp_path: Path) -> None:
                     "enabled": False,
                     "dims": [0],
                     "delta": 0.05,
-                    "window_s": 0.75,
+                    "window_frames": 12,
+                    "mode": "any",
                 },
             }
         ),
@@ -54,7 +56,8 @@ def test_load_gripper_no_skip_override(tmp_path: Path) -> None:
     assert limits.gripper_no_skip.enabled is False
     assert limits.gripper_no_skip.dims == [0]
     assert limits.gripper_no_skip.delta == 0.05
-    assert limits.gripper_no_skip.window_s == 0.75
+    assert limits.gripper_no_skip.window_frames == 12
+    assert limits.gripper_no_skip.mode == "any"
 
 
 # 用例: 缺少必填键时报错

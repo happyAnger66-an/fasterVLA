@@ -1,0 +1,1039 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>训练数据加速 · Velocity Skip / DP Retiming</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Serif:wght@500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg0: #10131a;
+      --bg1: #171c26;
+      --bg2: #1f2633;
+      --ink: #e8ecf4;
+      --muted: #8b93a7;
+      --line: #2c3448;
+      --a: #5b9fd4;
+      --b: #3db89a;
+      --path: #c9a86c;
+      --tick: #f0c14a;
+      --warn: #d45d5d;
+      --lock: #b07cc9;
+      --font: "IBM Plex Sans", "Noto Sans SC", "PingFang SC", system-ui, sans-serif;
+      --serif: "IBM Plex Serif", "Noto Serif SC", Georgia, serif;
+      --mono: "IBM Plex Mono", ui-monospace, monospace;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: var(--font);
+      color: var(--ink);
+      background:
+        radial-gradient(900px 500px at 0% 0%, #1a2838 0%, transparent 55%),
+        radial-gradient(800px 480px at 100% 10%, #1a3028 0%, transparent 50%),
+        var(--bg0);
+      line-height: 1.55;
+      font-size: 16px;
+    }
+    .layout {
+      display: grid;
+      grid-template-columns: 220px minmax(0, 980px);
+      gap: 20px;
+      max-width: 1240px;
+      margin: 0 auto;
+      padding: 36px 18px 96px;
+      align-items: start;
+    }
+    .toc {
+      position: sticky; top: 16px; max-height: calc(100vh - 32px);
+      overflow: auto; background: var(--bg1); border: 1px solid var(--line);
+      border-radius: 12px; padding: 14px 12px;
+    }
+    .toc-title {
+      font-family: var(--mono); font-size: 11px; letter-spacing: 0.08em;
+      text-transform: uppercase; color: var(--b); margin: 0 4px 10px;
+    }
+    .toc a {
+      display: block; color: var(--muted); text-decoration: none;
+      font-size: 12.5px; line-height: 1.35; padding: 5px 8px; border-radius: 6px;
+      border-left: 2px solid transparent;
+    }
+    .toc a:hover, .toc a.active {
+      background: var(--bg2); color: var(--ink); border-left-color: var(--b);
+    }
+    main { min-width: 0; }
+    .eyebrow {
+      font-family: var(--mono); font-size: 12px; letter-spacing: 0.08em;
+      text-transform: uppercase; color: var(--b); margin: 0 0 10px;
+    }
+    h1 {
+      font-family: var(--serif); font-weight: 600;
+      font-size: clamp(1.55rem, 3.4vw, 2.15rem);
+      margin: 0 0 12px; letter-spacing: -0.02em; line-height: 1.2;
+    }
+    .lede { color: var(--muted); max-width: 48em; margin: 0 0 28px; }
+    h2 {
+      font-family: var(--serif); font-size: 1.25rem;
+      margin: 40px 0 10px; padding-top: 8px;
+      border-top: 1px solid var(--line);
+    }
+    h2:first-of-type { border-top: 0; padding-top: 0; }
+    h3 { font-size: 1.02rem; margin: 22px 0 8px; color: var(--ink); }
+    p { color: var(--muted); margin: 0 0 12px; }
+    ul, ol { color: var(--muted); margin: 0 0 14px; padding-left: 1.25em; }
+    li { margin: 0 0 6px; }
+    code { font-family: var(--mono); font-size: 0.88em; color: var(--tick); }
+    strong { color: var(--ink); font-weight: 600; }
+    .card {
+      background: color-mix(in srgb, var(--bg1) 92%, transparent);
+      border: 1px solid var(--line); border-radius: 12px;
+      padding: 16px 16px 14px; margin: 14px 0 20px;
+    }
+    .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; }
+    @media (max-width: 900px) {
+      .layout { grid-template-columns: 1fr; }
+      .toc { position: relative; top: 0; max-height: none; }
+      .grid2, .grid3 { grid-template-columns: 1fr; }
+    }
+    .pane {
+      border: 1px solid var(--line); border-radius: 10px;
+      padding: 12px 14px; background: var(--bg1);
+    }
+    .pane h3 { margin: 0 0 6px; font-size: 0.95rem; }
+    .pane .sub { font-size: 12px; color: var(--muted); margin: 0 0 8px; }
+    .pill {
+      display: inline-block; font-family: var(--mono); font-size: 10px;
+      padding: 2px 7px; border-radius: 999px; border: 1px solid; margin: 0 4px 4px 0;
+    }
+    .pill.a { color: var(--a); border-color: var(--a); }
+    .pill.b { color: var(--b); border-color: var(--b); }
+    .pill.path { color: var(--path); border-color: var(--path); }
+    .pill.lock { color: var(--lock); border-color: var(--lock); }
+    .pill.warn { color: var(--warn); border-color: var(--warn); }
+    .pill.tick { color: var(--tick); border-color: var(--tick); }
+    table.kv, table.cmp {
+      width: 100%; border-collapse: collapse; font-size: 0.92rem;
+    }
+    table.kv th, table.kv td,
+    table.cmp th, table.cmp td {
+      text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line);
+      vertical-align: top;
+    }
+    table.kv th {
+      font-family: var(--mono); font-size: 12px; color: var(--tick);
+      white-space: nowrap; width: 32%; font-weight: 500;
+    }
+    table.cmp th {
+      font-family: var(--mono); font-size: 12px; color: var(--tick); font-weight: 500;
+      background: var(--bg2);
+    }
+    table.kv td, table.cmp td { color: var(--muted); }
+    .eq {
+      font-family: var(--mono); font-size: 0.9em; color: var(--ink);
+      background: var(--bg2); border: 1px solid var(--line); border-radius: 8px;
+      padding: 10px 12px; margin: 10px 0 14px; overflow-x: auto; white-space: pre-wrap;
+    }
+    .flow-wrap {
+      overflow-x: auto; margin: 12px 0 8px;
+      border: 1px solid var(--line); border-radius: 12px;
+      background: var(--bg1); padding: 14px 10px;
+    }
+    svg.flow { width: 100%; min-width: 760px; height: auto; display: block; }
+    .flow text { font-family: var(--mono); fill: var(--ink); }
+    .flow .muted { fill: var(--muted); }
+    .flow .box { fill: var(--bg2); stroke: var(--line); stroke-width: 1.2; }
+    .flow .box.in { stroke: var(--a); }
+    .flow .box.skip { stroke: var(--b); }
+    .flow .box.lock { stroke: var(--lock); }
+    .flow .box.out { stroke: var(--tick); }
+    .flow .box.warn { stroke: var(--warn); }
+    .flow .box.path { stroke: var(--path); }
+    .flow .arrow { stroke: var(--muted); stroke-width: 1.4; fill: none; marker-end: url(#arrowHead); }
+    .flow .title { font-size: 12px; font-weight: 500; }
+    .flow .tiny { font-size: 10px; }
+    .note {
+      border-left: 3px solid var(--path); padding: 8px 12px; margin: 12px 0;
+      background: color-mix(in srgb, var(--path) 8%, var(--bg1));
+      color: var(--muted); border-radius: 0 8px 8px 0;
+    }
+    .warnbox {
+      border-left: 3px solid var(--warn); padding: 8px 12px; margin: 12px 0;
+      background: color-mix(in srgb, var(--warn) 10%, var(--bg1));
+      color: var(--muted); border-radius: 0 8px 8px 0;
+    }
+    .footer { margin-top: 36px; color: var(--muted); font-size: 0.85rem; }
+    .anim-compare {
+      border: 1px solid var(--line); border-radius: 12px;
+      background: var(--bg1); padding: 14px 14px 12px; margin: 12px 0 18px;
+    }
+    .anim-compare .anim-head {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px;
+      margin-bottom: 10px;
+    }
+    .anim-compare .anim-head h3 {
+      margin: 0; flex: 1 1 auto; font-size: 0.98rem;
+    }
+    .anim-controls {
+      display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+    }
+    .anim-controls button {
+      font-family: var(--mono); font-size: 12px; color: var(--ink);
+      background: var(--bg2); border: 1px solid var(--line);
+      border-radius: 8px; padding: 6px 12px; cursor: pointer;
+    }
+    .anim-controls button:hover { border-color: var(--b); color: var(--b); }
+    .anim-controls button[aria-pressed="true"] {
+      border-color: var(--b); color: var(--b);
+      background: color-mix(in srgb, var(--b) 14%, var(--bg2));
+    }
+    .anim-step-label {
+      font-family: var(--mono); font-size: 12px; color: var(--tick);
+      min-width: 7.5em;
+    }
+    .anim-panels {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 12px;
+    }
+    @media (max-width: 900px) {
+      .anim-panels { grid-template-columns: 1fr; }
+    }
+    .anim-panel {
+      border: 1px solid var(--line); border-radius: 10px;
+      background: var(--bg0); padding: 10px 10px 8px; overflow: hidden;
+    }
+    .anim-panel .tag {
+      font-family: var(--mono); font-size: 11px; letter-spacing: 0.04em;
+      margin: 0 0 6px;
+    }
+    .anim-panel .tag.warn { color: var(--warn); }
+    .anim-panel .tag.ok { color: var(--b); }
+    .anim-panel svg { width: 100%; height: auto; display: block; }
+    .anim-panel .caption {
+      font-size: 12.5px; color: var(--muted); margin: 8px 2px 2px; min-height: 2.8em;
+    }
+    .anim-panel .caption strong { color: var(--ink); }
+    .anim-legend {
+      display: flex; flex-wrap: wrap; gap: 10px 16px; margin-top: 10px;
+      font-family: var(--mono); font-size: 11px; color: var(--muted);
+    }
+    .anim-legend span::before {
+      content: ""; display: inline-block; width: 10px; height: 10px;
+      border-radius: 50%; margin-right: 6px; vertical-align: -1px;
+    }
+    .anim-legend .raw::before { background: #4a5568; }
+    .anim-legend .pick::before { background: var(--a); }
+    .anim-legend .chord::before { background: var(--path); border-radius: 2px; height: 3px; vertical-align: 3px; }
+    .anim-legend .bad::before { background: var(--warn); }
+    .anim-dot { fill: #4a5568; }
+    .anim-dot.on { fill: var(--a); }
+    .anim-chord { fill: none; stroke: var(--path); stroke-width: 2.2; stroke-linecap: round; opacity: 0; }
+    .anim-chord.show { opacity: 1; transition: opacity 0.25s ease; }
+    .anim-chord.cut { stroke: var(--warn); stroke-dasharray: 5 4; }
+    .anim-err {
+      fill: none; stroke: var(--warn); stroke-width: 1.4; opacity: 0;
+    }
+    .anim-err.show { opacity: 0.9; }
+    .anim-cursor {
+      fill: var(--tick); opacity: 0; transform-box: fill-box; transform-origin: center;
+    }
+    .anim-cursor.show { opacity: 1; }
+    @media (prefers-reduced-motion: reduce) {
+      .anim-chord.show, .anim-err.show { transition: none; }
+    }
+  </style>
+</head>
+<body>
+<div class="layout">
+  <nav class="toc" aria-label="目录">
+    <p class="toc-title">目录</p>
+    <a href="#goal">1. 目标</a>
+    <a href="#pipeline">2. 训练管线</a>
+    <a href="#problem">3. 优化问题</a>
+    <a href="#greedy">4. 现状：贪心跳帧</a>
+    <a href="#limit">5. 贪心的局限</a>
+    <a href="#dp">6. 提案：原始帧 DP</a>
+    <a href="#symbols">7. 符号与指标词典</a>
+    <a href="#compare">8. 贪心 vs DP</a>
+    <a href="#compare-anim">　· 策略动画</a>
+    <a href="#config">9. 训练可配置项</a>
+    <a href="#next">10. 离线对比结果</a>
+    <a href="#release">　· 放球保护</a>
+    <a href="#think">11. 思考：训练加速后，推理优化还剩什么</a>
+  </nav>
+
+  <main>
+    <p class="eyebrow">fasterVLA · training · badminton651</p>
+    <h1>训练数据加速方案</h1>
+    <p class="lede">
+      在固定动作窗口 <code>H=30</code> 内，从原始演示轨迹中选取更远的帧，让模型学会
+      「同样 30 步走得更远」。监督字段与跳帧轨迹同源（<code>action|state</code>），
+      <strong>只落在原始采样帧上</strong>，以便复用对应帧的图像观测。
+    </p>
+
+    <div class="card">
+      <span class="pill b">目标</span>
+      <span class="pill a">URDF 限速</span>
+      <span class="pill path">轮廓误差</span>
+      <span class="pill lock">夹爪保护</span>
+      <span class="pill tick">只取原始帧</span>
+      <p style="margin-top:10px;margin-bottom:0">
+        本质是<strong>固定步数下的时间最优离散重定时</strong>：给定窗口 W 与步数 H，
+        选一组原始帧索引，使机器人在 H·Δt 内覆盖尽量长的演示时间，同时满足速度、
+        轮廓与（可选）加速度约束。
+      </p>
+    </div>
+
+    <h2 id="goal">1. 目标</h2>
+    <div class="grid3">
+      <div class="pane">
+        <h3>走得更远</h3>
+        <p class="sub">主目标</p>
+        <p style="margin:0">H 步结束后到达的原始帧尽量靠后 → 有效加速比 ≈ <code>span / H</code></p>
+      </div>
+      <div class="pane">
+        <h3>URDF 可执行</h3>
+        <p class="sub">硬约束</p>
+        <p style="margin:0">每步弦速度 ≤ <code>velocity_scale × URDF v_max</code>（默认 scale=0.5）</p>
+      </div>
+      <div class="pane">
+        <h3>轮廓贴合</h3>
+        <p class="sub">硬约束 / 次级目标</p>
+        <p style="margin:0">跳过的中间帧相对弦插值的偏差 ≤ ε；同 span 时选总误差更小者</p>
+      </div>
+    </div>
+    <div class="note">
+      <strong>为何只取原始帧？</strong>
+      整集重定时或需要未来视觉对齐时，每一帧动作都要配图像；落在原始索引上可直接复用该帧观测。
+      按 chunk 训练时模型通常只吃 t0 图像，但方案统一约束为「只取原始帧」，避免插值点找不到观测。
+    </div>
+
+    <h2 id="pipeline">2. 训练管线（工作原理）</h2>
+    <div class="flow-wrap">
+      <svg class="flow" viewBox="0 0 920 220" role="img" aria-label="训练加速数据流">
+        <defs>
+          <marker id="arrowHead" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+            <path d="M0,0 L6,3 L0,6 Z" fill="#8b93a7" />
+          </marker>
+        </defs>
+        <rect class="box in" x="20" y="40" width="150" height="70" rx="8" />
+        <text class="title" x="95" y="72" text-anchor="middle">LeRobot 窗</text>
+        <text class="tiny muted" x="95" y="92" text-anchor="middle">W 帧 source</text>
+
+        <path class="arrow" d="M170 75 H210" />
+
+        <rect class="box lock" x="210" y="40" width="150" height="70" rx="8" />
+        <text class="title" x="285" y="68" text-anchor="middle">夹爪保护区</text>
+        <text class="tiny muted" x="285" y="88" text-anchor="middle">close ±N 帧</text>
+        <text class="tiny muted" x="285" y="102" text-anchor="middle">强制稠密</text>
+
+        <path class="arrow" d="M360 75 H400" />
+
+        <rect class="box skip" x="400" y="30" width="180" height="90" rx="8" />
+        <text class="title" x="490" y="62" text-anchor="middle">跳帧求解</text>
+        <text class="tiny muted" x="490" y="82" text-anchor="middle">greedy 或 DP</text>
+        <text class="tiny muted" x="490" y="98" text-anchor="middle">URDF · ε · a_lim</text>
+
+        <path class="arrow" d="M580 75 H620" />
+
+        <rect class="box out" x="620" y="40" width="150" height="70" rx="8" />
+        <text class="title" x="695" y="68" text-anchor="middle">标签 chunk</text>
+        <text class="tiny muted" x="695" y="88" text-anchor="middle">actions[H,D]</text>
+
+        <path class="arrow" d="M770 75 H810" />
+
+        <rect class="box path" x="810" y="40" width="90" height="70" rx="8" />
+        <text class="title" x="855" y="72" text-anchor="middle">π0.5</text>
+        <text class="tiny muted" x="855" y="92" text-anchor="middle">监督</text>
+
+        <rect class="box in" x="210" y="140" width="340" height="56" rx="8" />
+        <text class="title" x="380" y="165" text-anchor="middle">CHUNK_SOURCE = action | state</text>
+        <text class="tiny muted" x="380" y="183" text-anchor="middle">监督目标与跳帧轨迹同源；t0 proprio 仍作 state 输入</text>
+        <path class="arrow" d="M380 140 V110" />
+      </svg>
+    </div>
+    <ol>
+      <li>Loader 按 <code>BADMINTON651_CHUNK_SOURCE</code> 拉取 W 帧窗（默认 150）：<code>action</code> 或 <code>observation.state</code>。</li>
+      <li><code>PrepareChunkSource</code>：保证 <code>actions</code> 键上是这条 W 帧轨迹，<code>state</code> 为 t0。</li>
+      <li>夹爪事件打 no-skip mask（对齐部署 <code>contact_mask</code>）：默认 <code>MODE=any</code> 同时保护<strong>抓与放</strong>；
+        放球可单独加长 <code>OPEN_PRE</code>（开爪前臂减速，防扔飞）。</li>
+      <li>在同源轨迹上做 velocity-skip / DP，得到 H 个原始帧索引，写出 <code>actions[H,D]</code>。</li>
+      <li><code>state</code> 作标签时，用 <code>norm_stats.state</code> 归一化 actions 通道。</li>
+    </ol>
+
+    <h2 id="problem">3. 优化问题表述</h2>
+    <p>在窗口索引 <code>{0…W−1}</code> 上选递增序列 <code>0 ≤ i₁ &lt; … &lt; i_H ≤ W−1</code>（实现里从窗起点连跳 H 次）：</p>
+    <div class="eq">max  i_H
+s.t.  |q[i_k] − q[i_{k−1}]| / Δt  ≤  v_lim          （URDF × scale）
+      err(i_{k−1}, i_k)  ≤  ε                          （轮廓；贪心目前无此项）
+      |Δq_k − Δq_{k−1}| / Δt²  ≤  a_lim                 （加速度；可选）
+      i_k − i_{k−1}  ≤  J                              （单步最大跳帧 = 最大加速比）
+      抓球保护区内：i_k = i_{k−1} + 1                   （不加速）
+次级：同 i_H 时最小化 Σ err + μ Σ ||acc||²</div>
+    <p>
+      其中 <code>Δt = 1/H</code>（chunk 归一化时间），弦 <code>q[b]−q[a]</code> 正是部署线性插值时的真实速度。
+      轮廓误差 <code>err(a,b)</code> = 中间帧相对「按帧比例弦插值」的最大偏差（∞ 范数或关节维 max）。
+    </p>
+
+    <h2 id="greedy">4. 现状：贪心 farthest-jump</h2>
+    <div class="grid2">
+      <div class="pane">
+        <h3>算法</h3>
+        <p class="sub">velocity_skip_train.py</p>
+        <ol style="margin:0;padding-left:1.2em">
+          <li>从当前帧 a 出发</li>
+          <li>从窗口末尾往前扫 b</li>
+          <li>跳过 mask 阻挡的候选</li>
+          <li>第一个满足速度约束的最远 b</li>
+          <li>重复 H 次</li>
+        </ol>
+      </div>
+      <div class="pane">
+        <h3>已配置</h3>
+        <p class="sub">KTP env</p>
+        <table class="kv">
+          <tr><th>scale</th><td><code>BADMINTON651_VELOCITY_SCALE=0.5</code></td></tr>
+          <tr><th>grip</th><td><code>MODE=any</code> · close±8 · open_pre=16 / post=8</td></tr>
+          <tr><th>source</th><td><code>CHUNK_SOURCE=action|state</code></td></tr>
+          <tr><th>窗口</th><td><code>H=30</code> · <code>W=150</code></td></tr>
+        </table>
+      </div>
+    </div>
+    <p>
+      经验加速比（旧 0.9×URDF、±1.5s 夹爪保护）：dyn_badminton 上约均值 3.2×。
+      现改为 0.5×URDF + 闭合 ±8 帧后，加速比会明显下降，这是用余量换可执行性与抓球稳定性。
+    </p>
+
+    <h2 id="limit">5. 贪心的局限</h2>
+    <div class="grid2">
+      <div class="pane">
+        <h3>只查端点速度</h3>
+        <p style="margin:0">合法性只看 <code>|q_b−q_a|/Δt</code>，中间帧被弦「切角」，轮廓误差无上界。</p>
+      </div>
+      <div class="pane">
+        <h3>非全局最优 span</h3>
+        <p style="margin:0">每步取最远点，可能堵死后续合法跳（换向段常见）；不保证 H 步后全局最远。</p>
+      </div>
+      <div class="pane">
+        <h3>无加速度约束</h3>
+        <p style="margin:0">跳距忽大忽小 → 速度剖面抖；目前靠 <code>scale=0.5</code> 间接留余量。</p>
+      </div>
+      <div class="pane">
+        <h3>无显式误差目标</h3>
+        <p style="margin:0">「轮廓尽量贴」未进入目标函数，只能事后在 stats 里观测。</p>
+      </div>
+    </div>
+
+    <h2 id="dp">6. 提案：只取原始帧的精确 DP</h2>
+    <p>
+      在「必须落在原始帧」的前提下，连续 TOPP 插值不适用；用离散动态规划可得到
+      <strong>该约束下的全局最优 span</strong>，并把轮廓误差、加速度变成可配置约束。
+    </p>
+    <h3>状态与转移</h3>
+    <div class="eq">状态：(步数 k, 当前帧 i, 上一步跳距 L)
+转移：i → j ∈ (i+1 … min(i+J, W−1))，且
+      速度合法 ∧ err(i,j)≤ε ∧ 加速度合法 ∧ 不跨过夹爪保护区
+代价：主目标 max 到达帧；同到达时 min Σerr + μ Σ||acc||²
+复杂度：O(H · W · J²) ≈ 30×150×25 ≈ 1e5 / sample（可实时）</div>
+    <div class="flow-wrap">
+      <svg class="flow" viewBox="0 0 920 200" role="img" aria-label="DP 跳帧示意">
+        <defs>
+          <marker id="arrowHead2" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+            <path d="M0,0 L6,3 L0,6 Z" fill="#8b93a7" />
+          </marker>
+        </defs>
+        <!-- timeline -->
+        <line x1="40" y1="100" x2="880" y2="100" stroke="#2c3448" stroke-width="2" />
+        <!-- frames -->
+        <g id="frames">
+          <!-- dense dots for raw frames -->
+          <circle cx="60" cy="100" r="4" fill="#5b9fd4" />
+          <circle cx="100" cy="100" r="3" fill="#2c3448" />
+          <circle cx="140" cy="100" r="3" fill="#2c3448" />
+          <circle cx="180" cy="100" r="3" fill="#2c3448" />
+          <circle cx="220" cy="100" r="4" fill="#5b9fd4" />
+          <circle cx="260" cy="100" r="3" fill="#2c3448" />
+          <circle cx="300" cy="100" r="3" fill="#2c3448" />
+          <circle cx="340" cy="100" r="4" fill="#5b9fd4" />
+          <circle cx="380" cy="100" r="3" fill="#b07cc9" />
+          <circle cx="420" cy="100" r="3" fill="#b07cc9" />
+          <circle cx="460" cy="100" r="3" fill="#b07cc9" />
+          <circle cx="500" cy="100" r="4" fill="#5b9fd4" />
+          <circle cx="560" cy="100" r="3" fill="#2c3448" />
+          <circle cx="620" cy="100" r="3" fill="#2c3448" />
+          <circle cx="680" cy="100" r="4" fill="#5b9fd4" />
+          <circle cx="760" cy="100" r="3" fill="#2c3448" />
+          <circle cx="840" cy="100" r="4" fill="#f0c14a" />
+        </g>
+        <!-- selected jumps -->
+        <path d="M60 100 Q140 55 220 100" fill="none" stroke="#3db89a" stroke-width="2" />
+        <path d="M220 100 Q280 55 340 100" fill="none" stroke="#3db89a" stroke-width="2" />
+        <path d="M340 100 L380 100 L420 100 L460 100 L500 100" fill="none" stroke="#b07cc9" stroke-width="2.5" />
+        <path d="M500 100 Q590 50 680 100" fill="none" stroke="#3db89a" stroke-width="2" />
+        <path d="M680 100 Q760 55 840 100" fill="none" stroke="#3db89a" stroke-width="2" />
+        <text class="tiny muted" x="140" y="40" text-anchor="middle">合法跳（贴 URDF）</text>
+        <text class="tiny" x="420" y="130" text-anchor="middle" fill="#b07cc9">夹爪 close 区：逐帧</text>
+        <text class="tiny muted" x="60" y="150" text-anchor="middle">i₀</text>
+        <text class="tiny muted" x="840" y="150" text-anchor="middle">i_H 尽量远</text>
+        <text class="tiny muted" x="500" y="175" text-anchor="middle">灰点 = 原始帧 · 蓝点 = 选中 · 紫段 = 保护区</text>
+      </svg>
+    </div>
+    <h2 id="symbols">7. 符号与指标词典</h2>
+    <h3>优化 / 配置符号</h3>
+    <table class="cmp">
+      <thead>
+        <tr><th>符号</th><th>含义</th><th>Env / 默认</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>H</code></td>
+          <td>模型输出的动作步数（chunk 长度）。训练标签固定为 H 帧。</td>
+          <td><code>ACTION_HORIZON=30</code></td>
+        </tr>
+        <tr>
+          <td><code>W</code></td>
+          <td>从数据里多拉的搜索窗长度（帧）。在 W 里挑 H 个点；W 越大可加速空间越大。</td>
+          <td><code>ACTION_WINDOW=150</code></td>
+        </tr>
+        <tr>
+          <td><code>J</code></td>
+          <td><strong>单步最大跳帧数</strong>：一步里最多从帧 i 跳到 i+J。
+            也是瞬时最大加速比上界（一步最多「快」J 倍）。
+            J 太小会限制 span；太大约等于不限制。表里的 <code>dp J=100</code> 即 <code>max_jump=100</code>。</td>
+          <td><code>SKIP_MAX_JUMP=40</code>（训练性能优先；100 仅要极限 span）</td>
+        </tr>
+        <tr>
+          <td><code>ε</code>（eps）</td>
+          <td><strong>轮廓误差硬上限</strong>：一步从 a 跳到 b 时，中间每一帧相对「a→b 弦上按帧比例插值」的偏差（关节维 ∞ 范数）不得超过 ε。
+            越小越贴原轨迹、越少切角；太小会逼算法少跳，speedup 下降。
+            <code>inf</code> = 不设硬上限（仍可作次级目标最小化误差）。</td>
+          <td><code>SKIP_EPS</code>，建议试 <code>0.05</code></td>
+        </tr>
+        <tr>
+          <td><code>err(a,b)</code></td>
+          <td>单次跳跃的弦误差标量：max<sub>m∈(a,b)</sub> ‖q<sub>m</sub> − q̂<sub>m</sub>‖<sub>∞</sub>，q̂ 为弦插值。</td>
+          <td>—</td>
+        </tr>
+        <tr>
+          <td><code>span</code></td>
+          <td>H 步结束后到达的原始帧下标（相对窗起点）。越大 = 同样 H 步覆盖更长演示。</td>
+          <td>—</td>
+        </tr>
+        <tr>
+          <td><code>velocity_scale</code></td>
+          <td>合法速度 = scale × URDF <code>v_max</code>。</td>
+          <td><code>VELOCITY_SCALE=0.5</code></td>
+        </tr>
+        <tr>
+          <td><code>a_lim</code></td>
+          <td>可选加速度硬上限（相邻两跳 Δq 变化 / Δt²）。</td>
+          <td><code>SKIP_A_LIM</code>（可选）</td>
+        </tr>
+        <tr>
+          <td><code>grip_frames</code></td>
+          <td>夹爪事件保护区禁止跨区跳（区内近乎逐帧）。默认 any=抓+放；
+            放球可用更大的 <code>OPEN_PRE</code> 对齐部署 contact 窗意图。</td>
+          <td><code>MODE=any</code> · <code>OPEN_PRE=16</code></td>
+        </tr>
+        <tr>
+          <td><code>Δt</code></td>
+          <td>chunk 内一步的归一化时间，取 <code>1/H</code>（不是 1/fps）。</td>
+          <td>—</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3>对比表里的统计指标</h3>
+    <table class="cmp">
+      <thead>
+        <tr><th>列名</th><th>含义</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>speedup mean/p50</code></td>
+          <td>有效加速比 <code>span / H</code>。稠密约 1×；3.5× 表示 30 步大约覆盖 105 帧演示。
+            mean=72 个窗口平均；p50=中位数。</td>
+        </tr>
+        <tr>
+          <td><code>err_max p50/p90</code></td>
+          <td>每条跳帧路径上，各步 <code>err(a,b)</code> 的<strong>最大值</strong>；再在 72 个窗口上取中位 / 90 分位。
+            反映「切角」有多狠；p90 看尾部坏例。</td>
+        </tr>
+        <tr>
+          <td><code>jump_max p50</code></td>
+          <td>路径中单步跳过的最大帧数（≤J）的中位数。贪心常一步跳很远；DP 往往拆成多步。</td>
+        </tr>
+        <tr>
+          <td><code>ms p50</code></td>
+          <td>每个窗口求解耗时（毫秒）的中位数。</td>
+        </tr>
+        <tr>
+          <td><code>acc_peak</code></td>
+          <td>相邻两跳速度差推得的加速度峰值（诊断用；对比日志里有）。</td>
+        </tr>
+      </tbody>
+    </table>
+    <div class="note">
+      <strong>一眼记：</strong><code>J</code> = 一步最多跳几帧（搜索/加速比帽）；
+      <code>ε</code> = 一步切角最多允许多大（轮廓帽）。
+      表头 <code>dp J=100 ε=0.05</code> = 用 DP，且 <code>max_jump=100</code>、<code>eps=0.05</code>。
+    </div>
+
+    <h2 id="compare">8. 贪心 vs DP</h2>
+    <div class="anim-compare" id="compare-anim">
+      <div class="anim-head">
+        <h3>策略小动画 · 同一弯道，H=4 步</h3>
+        <div class="anim-controls">
+          <span class="anim-step-label" id="animStepLabel" aria-live="polite">步 0 / 4</span>
+          <button type="button" id="animPrev" aria-label="上一步">上一步</button>
+          <button type="button" id="animPlay" aria-pressed="false" aria-label="播放或暂停">播放</button>
+          <button type="button" id="animNext" aria-label="下一步">下一步</button>
+          <button type="button" id="animReset" aria-label="重置">重置</button>
+        </div>
+      </div>
+      <p style="margin:0 0 10px;font-size:13px;color:var(--muted)">
+        示意：离散帧落在弯道上；弦 = 一步跳过的端点连线。贪心每步取<strong>当前最远合法点</strong>；
+        DP 为整段 H 步规划（示意：先留余量贴轨，末步再拉 span）。
+      </p>
+      <div class="anim-panels">
+        <div class="anim-panel" aria-label="贪心策略动画">
+          <p class="tag warn">GREEDY · farthest-jump</p>
+          <svg viewBox="0 0 420 210" role="img" aria-label="贪心在弯道上切角并堵死后续">
+            <defs>
+              <marker id="mkG" markerWidth="7" markerHeight="7" refX="5" refY="3.5" orient="auto">
+                <path d="M0,0 L7,3.5 L0,7 Z" fill="#c9a86c" />
+              </marker>
+              <marker id="mkGbad" markerWidth="7" markerHeight="7" refX="5" refY="3.5" orient="auto">
+                <path d="M0,0 L7,3.5 L0,7 Z" fill="#d45d5d" />
+              </marker>
+            </defs>
+            <path d="M28,168 C70,168 95,40 160,40 C210,40 230,170 290,170 C340,170 370,70 400,55"
+              fill="none" stroke="#2c3448" stroke-width="2.5" />
+            <g id="gDots"></g>
+            <line class="anim-chord cut" id="gC0" marker-end="url(#mkGbad)" />
+            <line class="anim-chord" id="gC1" marker-end="url(#mkG)" />
+            <line class="anim-chord" id="gC2" marker-end="url(#mkG)" />
+            <line class="anim-chord" id="gC3" marker-end="url(#mkG)" />
+            <path class="anim-err" id="gErr" d="" />
+            <circle class="anim-cursor" id="gCur" r="5.5" />
+            <text x="28" y="198" class="tiny muted" style="font-size:10px;fill:#8b93a7;font-family:IBM Plex Mono,monospace">帧 0</text>
+            <text x="360" y="198" class="tiny muted" style="font-size:10px;fill:#8b93a7;font-family:IBM Plex Mono,monospace">窗尾 →</text>
+          </svg>
+          <p class="caption" id="gCap">按下「播放」或「下一步」：贪心从起点出发，优先一步跳到最远合法帧。</p>
+        </div>
+        <div class="anim-panel" aria-label="DP 策略动画">
+          <p class="tag ok">DP · max span → min Σerr</p>
+          <svg viewBox="0 0 420 210" role="img" aria-label="DP 贴轨跳跃并保留后续跨度">
+            <defs>
+              <marker id="mkD" markerWidth="7" markerHeight="7" refX="5" refY="3.5" orient="auto">
+                <path d="M0,0 L7,3.5 L0,7 Z" fill="#3db89a" />
+              </marker>
+            </defs>
+            <path d="M28,168 C70,168 95,40 160,40 C210,40 230,170 290,170 C340,170 370,70 400,55"
+              fill="none" stroke="#2c3448" stroke-width="2.5" />
+            <g id="dDots"></g>
+            <line class="anim-chord" id="dC0" stroke="#3db89a" marker-end="url(#mkD)" />
+            <line class="anim-chord" id="dC1" stroke="#3db89a" marker-end="url(#mkD)" />
+            <line class="anim-chord" id="dC2" stroke="#3db89a" marker-end="url(#mkD)" />
+            <line class="anim-chord" id="dC3" stroke="#3db89a" marker-end="url(#mkD)" />
+            <circle class="anim-cursor" id="dCur" r="5.5" />
+            <text x="28" y="198" class="tiny muted" style="font-size:10px;fill:#8b93a7;font-family:IBM Plex Mono,monospace">帧 0</text>
+            <text x="360" y="198" class="tiny muted" style="font-size:10px;fill:#8b93a7;font-family:IBM Plex Mono,monospace">窗尾 →</text>
+          </svg>
+          <p class="caption" id="dCap">DP 同屏对比：中间落点贴弯道，避免大弦切角，并为后几步留合法跨度。</p>
+        </div>
+      </div>
+      <div class="anim-legend" aria-hidden="true">
+        <span class="raw">原始帧</span>
+        <span class="pick">已选落点</span>
+        <span class="chord">合法弦</span>
+        <span class="bad">切角 / 高 ε</span>
+      </div>
+    </div>
+    <table class="cmp">
+      <thead>
+        <tr><th>维度</th><th>贪心 farthest-jump</th><th>原始帧 DP（提案）</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>落点</td>
+          <td>原始帧</td>
+          <td>原始帧</td>
+        </tr>
+        <tr>
+          <td>速度约束</td>
+          <td>端点弦速度</td>
+          <td>端点弦速度（精确）</td>
+        </tr>
+        <tr>
+          <td>轮廓误差</td>
+          <td>不检查</td>
+          <td>硬上限 ε + 次级最小化</td>
+        </tr>
+        <tr>
+          <td>加速度</td>
+          <td>无（靠 scale 余量）</td>
+          <td>可选硬约束</td>
+        </tr>
+        <tr>
+          <td>span 最优性</td>
+          <td>局部贪心</td>
+          <td>离散全局最优</td>
+        </tr>
+        <tr>
+          <td>复杂度 / 样本</td>
+          <td>约 O(H·W)</td>
+          <td>约 O(H·W·J²)（仍可实时）</td>
+        </tr>
+        <tr>
+          <td>图像对齐</td>
+          <td>直接用原帧</td>
+          <td>直接用原帧</td>
+        </tr>
+      </tbody>
+    </table>
+    <div class="warnbox">
+      <strong>不采用连续 TOPP 的原因（本方案约束下）：</strong>
+      TOPP 最优时刻往往落在帧之间，需要插值状态/图像；与「只取原始帧、复用观测」冲突。
+      连续 TOPP 仍可作为离线上界参考（衡量离散 DP 的 gap）。
+    </div>
+
+    <h2 id="config">9. 训练可配置项</h2>
+    <table class="kv">
+      <tr><th>CHUNK_SOURCE</th><td>已落地 · <code>action|state</code>，监督与跳帧同源</td></tr>
+      <tr><th>VELOCITY_SCALE</th><td>已落地 · 默认 0.5</td></tr>
+      <tr><th>GRIP_NO_SKIP_*</th><td>已落地 · 默认 <code>MODE=any</code>（抓+放）；
+        <code>CLOSE_FRAMES</code> / <code>OPEN_FRAMES</code> / <code>OPEN_PRE</code> / <code>OPEN_POST</code></td></tr>
+      <tr><th>SKIP_STATS_EVERY</th><td>已落地 · 定时打印 span/H、protect、hit_end、err</td></tr>
+      <tr><th>SKIP_SUMMARY</th><td>已落地 · 训练结束 atexit 打印离线口径
+        speedup/err_max/jump_max 的 mean·p50·p90</td></tr>
+      <tr><th>SKIP_ALGO</th><td>已落地 · <code>greedy|dp</code></td></tr>
+      <tr><th>SKIP_MAX_JUMP</th><td>已落地 · 即符号 <code>J</code></td></tr>
+      <tr><th>SKIP_EPS</th><td>已落地 · 即符号 <code>ε</code>；不设 = inf</td></tr>
+      <tr><th>SKIP_A_LIM</th><td>已落地 · 可选加速度帽</td></tr>
+    </table>
+
+    <h2 id="next">10. 离线对比结果</h2>
+    <p>
+      已实现两遍 DP（先最大 span，再在最优 span 路径上最小 Σerr），并与 greedy 对齐：
+      <code>L=1</code> 作为稠密回退（即使瞬时超速，与 greedy 的 <code>a+1</code> 回退一致）。
+      Env（推荐带前缀；短名 <code>SKIP_*</code> 也可）：
+      <code>BADMINTON651_SKIP_ALGO=greedy|dp</code>、<code>SKIP_MAX_JUMP</code>（J）、
+      <code>SKIP_EPS</code>（ε）、<code>SKIP_A_LIM</code>。
+      注意：只写 <code>SKIP_ALGO</code> 而代码未读到时，旧 bundle 会默默落回 <code>greedy</code>。
+    </p>
+    <h3>dyn_badminton 离线对比（72 窗 · H=30 · W=150 · scale=0.5 · state · close±8）</h3>
+    <p class="lede" style="margin-bottom:10px">
+      列含义见 <a href="#symbols">§7</a>。行名 <code>dp J=100 ε=0.05</code> = DP + 单步最多跳 100 帧 + 弦误差硬上限 0.05。
+    </p>
+    <table class="cmp">
+      <thead>
+        <tr><th>算法</th><th>speedup mean/p50</th><th>err_max p50/p90</th><th>jump_max p50</th><th>ms p50</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>greedy</td><td>3.52 / 3.53</td><td>0.046 / 0.170</td><td>31</td><td>6.9</td></tr>
+        <tr><td>dp J=100</td><td>3.53 / 3.53</td><td>0.027 / 0.159</td><td>26</td><td>48.9</td></tr>
+        <tr><td>dp J=100 ε=0.05</td><td>3.46 / 3.38</td><td>0.026 / 0.047</td><td>20.5</td><td>48.7</td></tr>
+        <tr><td>dp J=100 ε=0.02</td><td>3.32 / 3.03</td><td>0.017 / 0.020</td><td>15.5</td><td>47.4</td></tr>
+        <tr><td>dp J=40 ε=0.05</td><td>3.45 / 3.38</td><td>0.026 / 0.046</td><td>20.5</td><td>34.1</td></tr>
+      </tbody>
+    </table>
+    <div class="card">
+      <strong>成对结论（相对 greedy）</strong>
+      <ul style="margin-bottom:0">
+        <li><code>dp_J100</code>：span 不差（96% 平、4% 更好）；err_max 65% 样本更低（Δp50≈−0.008）</li>
+        <li><code>dp_J100_eps0p05</code>：用约 −6% 平均 span 换 err_max p90 从 0.17→0.05（轮廓硬约束生效）</li>
+        <li><code>eps=0.02</code>：轮廓更紧，span 代价更大（mean −6 帧）——抓球场景可优先 ε=0.05</li>
+        <li>耗时：边预计算已向量化；稠密合法边时旧实现可达秒级/窗，现 J=100≈50–130ms、J=40≈60ms。
+          训练建议 <code>SKIP_MAX_JUMP=40</code>（离线与 J=100 几乎同 span/err），需要极限 span 再开 100。</li>
+      </ul>
+    </div>
+    <ol>
+      <li><strong>KTP 重训</strong>：建议 <code>SKIP_ALGO=dp</code>、<code>SKIP_MAX_JUMP=100</code>、可选 <code>SKIP_EPS=0.05</code>，配合 <code>CHUNK_SOURCE=state</code>。</li>
+      <li><strong>真机</strong>：与部署侧 QP contact 窗口（如 cw8）对齐验证抓球。</li>
+    </ol>
+
+    <h2 id="release">10.1 放球太快 / 扔飞：对齐部署接触窗</h2>
+    <div class="warnbox">
+      <strong>现象：</strong>训练加速后整体变快，但放球瞬间臂速仍高，球被甩飞。
+      <br /><strong>对照部署：</strong><code>TimeAxisQP.contact_mask</code> 对
+      <em>任意</em>夹爪阶跃（抓+放）附近限速到 <code>contact_kappa≈1.0</code>（cw8 等）。
+      <br /><strong>原训练缺口：</strong>默认 <code>GRIP_NO_SKIP_MODE=close</code> 只护抓球，
+      <strong>放球段仍被跳帧压缩</strong> → 模型学会在高速臂段开爪。
+    </div>
+    <p>训练侧约束（已落地，等价于 contact 窗的「禁止加速」）：</p>
+    <div class="eq">BADMINTON651_GRIP_NO_SKIP_MODE=any          # 抓+放，对齐 deploy contact_mask
+BADMINTON651_GRIP_NO_SKIP_CLOSE_FRAMES=8    # 抓球 ±8
+BADMINTON651_GRIP_NO_SKIP_OPEN_PRE=16       # 开爪前 16 帧稠密（先减速）
+BADMINTON651_GRIP_NO_SKIP_OPEN_POST=8       # 开爪后 8 帧
+# 也可设 OPEN_FRAMES=12 作为对称开窗，再被 PRE/POST 覆盖</div>
+    <ul>
+      <li><code>any</code>：开/合都进 no-skip 带，区内近乎演示原速（≈部署 κ=1）。</li>
+      <li><code>OPEN_PRE</code> 加长：开爪前先把臂速学慢，比只护开爪当帧更关键。</li>
+      <li>部署侧 contact 窗仍建议保留：推理开环误差时的二次保险。</li>
+    </ul>
+
+    <h2 id="think">11. 思考：训练加速有效后，推理优化的意义是什么</h2>
+    <p>
+      假设模型学到了约 <code>x</code> 倍执行速度的轨迹（每个 chunk 推进的任务进度更大），
+      控制频率不变时，一个 H 步 chunk 的墙钟仍是 <code>H / f_ctrl</code>，但完成同样任务所需的推理次数大约降为 <code>1/x</code>。
+      于是容易问：<strong>推理侧优化（异步、RTC、只执行部分再重推）还有没有必要？</strong>
+    </p>
+
+    <h3>1/x 放松了什么、没放松什么</h3>
+    <div class="grid2">
+      <div class="pane">
+        <h3>放松（开环吞吐）</h3>
+        <p style="margin:0">
+          整段任务的推理次数 / 总算力下降；相对「chunk 跑完前必须出下一次结果」的吞吐截止时间变松，
+          更容易把推理藏进执行里。
+        </p>
+      </div>
+      <div class="pane">
+        <h3>未放松（物理闭环）</h3>
+        <p style="margin:0">
+          观测过时、接触/扰动、开环模型误差仍按<strong>物理时间与误差累积</strong>计，
+          不随「演示被压缩了多少」自动变宽。
+        </p>
+      </div>
+    </div>
+
+    <h3>全量跑完 vs 只跑一部分再重推</h3>
+    <table class="cmp">
+      <thead>
+        <tr><th></th><th>跑完再推</th><th>部分执行 + 重推（RTC 类）</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>优化目标</td>
+          <td>吞吐、少推理、调度简单</td>
+          <td>闭环带宽、纠错时效</td>
+        </tr>
+        <tr>
+          <td>主要赢在</td>
+          <td>算力与截止时间</td>
+          <td>扰动、感知变化、接触时机</td>
+        </tr>
+        <tr>
+          <td>训练加速后</td>
+          <td>更吃香（次数已经少）</td>
+          <td>往往<strong>更必要</strong>：开环更快 → 同等误差更伤</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3>需要验证的价值（不只是「更快纠错」）</h3>
+    <ul>
+      <li><strong>纠错时效</strong>：扰动 / 目标移动后，到恢复可继续的时间（或损失的任务进度）是否下降。</li>
+      <li><strong>成功率 / 接触关键帧</strong>：抓放、换向等是否明显更好（与 grip protect、部署 contact 窗对照）。</li>
+      <li><strong>无效开环是否减少</strong>：同任务墙钟下，是否更少撞限速、超调、掉球。</li>
+      <li><strong>与 x 的交互</strong>：x 越大、开环更脆时，重推的<strong>边际收益是否上升</strong>
+        （这与「1/x 后推理不重要」相反，是关键假说）。</li>
+    </ul>
+
+    <div class="note">
+      <strong>关系一句话：</strong>
+      训练加速减少「需要推理多少次」；部分执行重推决定「每次推理之间开环裸奔多久」。
+      <code>x</code> 变大时，前者变便宜，后者按物理风险计常常更贵——
+      因此部署侧要验的是<strong>成功率与扰动恢复</strong>，而不是再证明能省推理次数。
+      对照文档：<a href="/topics/robot/deploy/execution/" style="color:var(--a)">部署 · 执行加速</a>。
+    </div>
+
+    <p class="footer">
+      文档位置：<code>robot/fasterVLA/docs/train-velocity-skip.html</code> ·
+      相关代码：bundle <code>velocity_skip_train.py</code> / <code>config.py</code> ·
+      本地 <code>fastervla/training/resample/velocity_skip.py</code>
+    </p>
+  </main>
+</div>
+<script>
+  const links = [...document.querySelectorAll('.toc a')];
+  const sections = links.map(a => document.querySelector(a.getAttribute('href'))).filter(Boolean);
+  const sync = () => {
+    let cur = sections[0];
+    for (const s of sections) {
+      if (s.getBoundingClientRect().top <= 80) cur = s;
+    }
+    links.forEach(a => a.classList.toggle('active', a.getAttribute('href') === '#' + cur.id));
+  };
+  document.addEventListener('scroll', sync, { passive: true });
+  sync();
+
+  /* §8 strategy animation: illustrative S-bend, H=4 */
+  (function () {
+    const pts = [
+      [28, 168], [55, 155], [78, 118], [98, 72], [125, 45], [160, 40],
+      [190, 55], [210, 95], [225, 140], [245, 168], [275, 172], [305, 160],
+      [335, 125], [360, 85], [385, 62], [400, 55],
+    ];
+    /* greedy: far cut on first bend, then crawl near trough, short last hop */
+    const greedyPath = [0, 7, 10, 11, 13];
+    /* DP: hug curve, leave room after trough → farther span */
+    const dpPath = [0, 4, 8, 12, 15];
+    const gCaps = [
+      "起点。贪心策略：每步只看「此刻」能跳到的最远合法帧。",
+      "<strong>问题① 切角</strong>：一步跨过弯顶，弦穿过曲线内侧 → 轮廓误差 ε 飙高（红虚弦）。",
+      "<strong>问题② 堵死后续</strong>：落点已靠近换向谷底，下一步合法跨度被挤扁，只能小步爬。",
+      "第三步仍在谷底附近挪动，H 预算被浪费在短跳上。",
+      "结束：span 偏短，且第一步高 ε 已写进监督动作。",
+    ];
+    const dCaps = [
+      "同一起点。DP 面向整段 H 步：主目标 max span，同 span 再 min Σerr。",
+      "第一步只跳到弯顶附近原帧，弦贴轨，ε 可控。",
+      "第二步落在下坡中段，为谷底后的加速留出合法空间。",
+      "第三步越过谷底后再拉开，避免 greedy 那种「先跳死再爬」。",
+      "结束：span 更远、各步弦更贴；可选 ε / a_lim 硬约束也能在此生效。",
+    ];
+
+    function placeDots(gId) {
+      const g = document.getElementById(gId);
+      if (!g) return [];
+      g.innerHTML = "";
+      return pts.map(([x, y], i) => {
+        const c = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+        c.setAttribute("cx", x);
+        c.setAttribute("cy", y);
+        c.setAttribute("r", i % 4 === 0 ? 3.6 : 2.6);
+        c.setAttribute("class", "anim-dot");
+        c.dataset.i = String(i);
+        g.appendChild(c);
+        return c;
+      });
+    }
+    const gDots = placeDots("gDots");
+    const dDots = placeDots("dDots");
+
+    function setChord(id, a, b, show, cut) {
+      const el = document.getElementById(id);
+      if (!el || a == null || b == null) {
+        if (el) el.classList.remove("show");
+        return;
+      }
+      const [x1, y1] = pts[a];
+      const [x2, y2] = pts[b];
+      el.setAttribute("x1", x1);
+      el.setAttribute("y1", y1);
+      el.setAttribute("x2", x2);
+      el.setAttribute("y2", y2);
+      el.classList.toggle("show", !!show);
+      if (cut != null) el.classList.toggle("cut", !!cut);
+    }
+
+    function setCursor(id, idx, show) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      if (idx == null) {
+        el.classList.remove("show");
+        return;
+      }
+      el.setAttribute("cx", pts[idx][0]);
+      el.setAttribute("cy", pts[idx][1]);
+      el.classList.toggle("show", !!show);
+    }
+
+    function paintDots(dots, path, step) {
+      const chosen = new Set(path.slice(0, step + 1));
+      dots.forEach((c, i) => c.classList.toggle("on", chosen.has(i)));
+    }
+
+    function updateErr(step) {
+      const err = document.getElementById("gErr");
+      if (!err) return;
+      if (step < 1) {
+        err.classList.remove("show");
+        err.setAttribute("d", "");
+        return;
+      }
+      /* peak of first bend vs cutting chord 0→7 */
+      const [ax, ay] = pts[0];
+      const [bx, by] = pts[7];
+      const [px, py] = pts[4];
+      const t = 0.45;
+      const cx = ax + (bx - ax) * t;
+      const cy = ay + (by - ay) * t;
+      err.setAttribute("d", `M${px},${py} L${cx},${cy}`);
+      err.classList.add("show");
+    }
+
+    let step = 0;
+    let playing = false;
+    let timer = null;
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const delay = reduce ? 900 : 1100;
+
+    function render() {
+      document.getElementById("animStepLabel").textContent = `步 ${step} / 4`;
+      document.getElementById("gCap").innerHTML = gCaps[step];
+      document.getElementById("dCap").innerHTML = dCaps[step];
+      paintDots(gDots, greedyPath, step);
+      paintDots(dDots, dpPath, step);
+      for (let k = 0; k < 4; k++) {
+        const show = step > k;
+        setChord("gC" + k, greedyPath[k], greedyPath[k + 1], show, k === 0);
+        setChord("dC" + k, dpPath[k], dpPath[k + 1], show, false);
+      }
+      setCursor("gCur", greedyPath[step], true);
+      setCursor("dCur", dpPath[step], true);
+      updateErr(step);
+    }
+
+    function stopPlay() {
+      playing = false;
+      if (timer) {
+        clearInterval(timer);
+        timer = null;
+      }
+      const btn = document.getElementById("animPlay");
+      btn.textContent = "播放";
+      btn.setAttribute("aria-pressed", "false");
+    }
+
+    function startPlay() {
+      playing = true;
+      const btn = document.getElementById("animPlay");
+      btn.textContent = "暂停";
+      btn.setAttribute("aria-pressed", "true");
+      timer = setInterval(() => {
+        if (step >= 4) {
+          stopPlay();
+          return;
+        }
+        step += 1;
+        render();
+        if (step >= 4) stopPlay();
+      }, delay);
+    }
+
+    document.getElementById("animPrev").addEventListener("click", () => {
+      stopPlay();
+      step = Math.max(0, step - 1);
+      render();
+    });
+    document.getElementById("animNext").addEventListener("click", () => {
+      stopPlay();
+      step = Math.min(4, step + 1);
+      render();
+    });
+    document.getElementById("animReset").addEventListener("click", () => {
+      stopPlay();
+      step = 0;
+      render();
+    });
+    document.getElementById("animPlay").addEventListener("click", () => {
+      if (playing) {
+        stopPlay();
+        return;
+      }
+      if (step >= 4) {
+        step = 0;
+        render();
+      }
+      startPlay();
+    });
+
+    render();
+  })();
+</script>
+</body>
+</html>

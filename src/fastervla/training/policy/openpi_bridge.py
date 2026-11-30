@@ -47,8 +47,18 @@ class VelocitySkipConfig:
     fps: float = 30.0
     gripper_no_skip_dims: tuple[int, ...] = (22, 23)
     gripper_no_skip_delta: float = 0.02
-    gripper_no_skip_window_s: float = 1.5
+    gripper_no_skip_window_frames: int = 8
+    gripper_no_skip_close_window_frames: int | None = None
+    gripper_no_skip_open_window_frames: int | None = None
+    gripper_no_skip_open_pre_frames: int | None = None
+    gripper_no_skip_open_post_frames: int | None = None
+    gripper_no_skip_mode: str = "any"
     gripper_no_skip_enabled: bool = True
+    skip_algo: str = "greedy"
+    max_jump: int | None = None
+    chord_eps: float = float("inf")
+    a_lim: float | None = None
+    mu_acc: float = 0.0
 
     def __post_init__(self) -> None:
         if self.horizon <= 0:
@@ -59,15 +69,20 @@ class VelocitySkipConfig:
             )
         if self.fps <= 0.0:
             raise ValueError(f"fps must be positive, got {self.fps}")
-        if self.gripper_no_skip_window_s < 0.0:
+        if self.gripper_no_skip_window_frames < 0:
             raise ValueError(
-                f"gripper_no_skip_window_s must be >= 0, got {self.gripper_no_skip_window_s}"
+                "gripper_no_skip_window_frames must be >= 0, "
+                f"got {self.gripper_no_skip_window_frames}"
             )
+        mode = str(self.gripper_no_skip_mode).strip().lower()
+        if mode not in {"close", "open", "any"}:
+            raise ValueError(f"gripper_no_skip_mode must be close|open|any, got {mode!r}")
+        self.gripper_no_skip_mode = mode
+        algo = str(self.skip_algo).strip().lower()
+        if algo not in {"greedy", "dp"}:
+            raise ValueError(f"skip_algo must be greedy|dp, got {algo!r}")
+        self.skip_algo = algo
         self.v_lim = np.asarray(self.v_lim, dtype=np.float64).reshape(-1)
-
-    @property
-    def gripper_no_skip_window_frames(self) -> int:
-        return int(round(float(self.gripper_no_skip_window_s) * float(self.fps)))
 
     @classmethod
     def from_limits(
@@ -82,6 +97,12 @@ class VelocitySkipConfig:
         fps: float = 30.0,
     ) -> VelocitySkipConfig:
         grip = limits.gripper_no_skip
+        if grip.window_frames is not None:
+            window_frames = int(grip.window_frames)
+        elif grip.window_s is not None:
+            window_frames = int(round(float(grip.window_s) * float(fps)))
+        else:
+            window_frames = 8
         return cls(
             skip_frames=skip_frames,
             horizon=horizon,
@@ -92,7 +113,12 @@ class VelocitySkipConfig:
             fps=fps,
             gripper_no_skip_dims=tuple(int(d) for d in grip.dims),
             gripper_no_skip_delta=float(grip.delta),
-            gripper_no_skip_window_s=float(grip.window_s),
+            gripper_no_skip_window_frames=window_frames,
+            gripper_no_skip_close_window_frames=grip.close_window_frames,
+            gripper_no_skip_open_window_frames=grip.open_window_frames,
+            gripper_no_skip_open_pre_frames=grip.open_pre_frames,
+            gripper_no_skip_open_post_frames=grip.open_post_frames,
+            gripper_no_skip_mode=str(grip.mode),
             gripper_no_skip_enabled=bool(grip.enabled),
         )
 
@@ -125,6 +151,11 @@ class VelocitySkipActions:
                     grip_dims=self._cfg.gripper_no_skip_dims,
                     delta=self._cfg.gripper_no_skip_delta,
                     window_frames=self._cfg.gripper_no_skip_window_frames,
+                    mode=self._cfg.gripper_no_skip_mode,
+                    close_window_frames=self._cfg.gripper_no_skip_close_window_frames,
+                    open_window_frames=self._cfg.gripper_no_skip_open_window_frames,
+                    open_pre_frames=self._cfg.gripper_no_skip_open_pre_frames,
+                    open_post_frames=self._cfg.gripper_no_skip_open_post_frames,
                 )
             chunk = build_skip_chunk(
                 window,
@@ -134,6 +165,11 @@ class VelocitySkipActions:
                 dt=self._cfg.dt,
                 skip_frames=True,
                 no_skip_mask=no_skip,
+                algo=self._cfg.skip_algo,
+                max_jump=self._cfg.max_jump,
+                eps=self._cfg.chord_eps,
+                a_lim=self._cfg.a_lim,
+                mu_acc=self._cfg.mu_acc,
             )
         else:
             chunk = window[: self._cfg.horizon]

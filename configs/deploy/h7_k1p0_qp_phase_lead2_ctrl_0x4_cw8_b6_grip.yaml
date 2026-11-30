@@ -62,11 +62,13 @@ grip_gate:
   protect_open: true
   protect_close: false
 
-# 握桶软夹：接触后 cmd 不得比实测多合 close_slack（默认只左手；旧配方无此段=关）
+# 握桶软夹：接触后 cmd ≤ meas+close_slack（默认只左手；旧配方无此段=关）
+# contact_threshold=-0.55：避免 meas≈-0.45 时软夹未触发又打到 0。
+# close_slack=0.12：比 0.05 更咬紧，仍远低于无软夹 ~0.39 死顶。
 grip_soft:
   enable: true
-  close_slack: 0.05
-  contact_threshold: -0.45
+  close_slack: 0.12
+  contact_threshold: -0.55
   left: true
   right: false
 

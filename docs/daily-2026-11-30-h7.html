@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>fasterVLA G2 日报 2026-11-30 · h7</title>
+<style>
+:root {
+  --bg:#f6f4ef; --card:#fffdf8; --ink:#1c1916; --muted:#6b645c;
+  --line:#ddd4c6; --accent:#0f6b5c; --warn:#9a3412; --hi:#fff3d6;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --sans: "IBM Plex Sans", "Noto Sans SC", "PingFang SC", sans-serif;
+}
+* { box-sizing:border-box; }
+body {
+  margin:0; background:linear-gradient(180deg,#efe8dc 0%, var(--bg) 240px);
+  color:var(--ink); font:15px/1.55 var(--sans);
+}
+main { max-width:1180px; margin:0 auto; padding:28px 18px 64px; }
+h1 { font-size:1.7rem; margin:0 0 6px; letter-spacing:-0.02em; }
+h2 { font-size:1.15rem; margin:28px 0 10px; border-bottom:1px solid var(--line); padding-bottom:6px; }
+.sub { color:var(--muted); margin:0 0 18px; }
+.cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; margin:16px 0 8px; }
+.card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 14px; }
+.card b { display:block; font-size:1.15rem; color:var(--accent); }
+.card span { color:var(--muted); font-size:0.85rem; }
+.box { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin:10px 0; }
+.box.ok { border-color:#a7d4c8; background:#f2fbf8; }
+.box.warn { border-color:#e7b6a0; background:#fff7f2; }
+.box.note { border-color:#cfc4a8; background:#faf6ee; }
+ul { margin:8px 0 0 18px; padding:0; }
+li { margin:4px 0; }
+table { width:100%; border-collapse:collapse; font-size:12.5px; background:var(--card); }
+th, td { border:1px solid var(--line); padding:6px 7px; text-align:right; white-space:nowrap; }
+th:nth-child(1), td:nth-child(1), th:nth-child(2), td:nth-child(2) { text-align:left; }
+th { background:#efe7da; }
+tr.hi { background:var(--hi); }
+code { font-family:var(--mono); font-size:0.92em; }
+.scroll { overflow:auto; border:1px solid var(--line); border-radius:10px; }
+.best { background:#d8f3e7; color:#0f6b5c; font-weight:600; }
+a { color:var(--accent); }
+.footer { margin-top:28px; color:var(--muted); font-size:0.85rem; }
+.pill { display:inline-block; font-size:11px; padding:1px 7px; border-radius:999px; border:1px solid var(--line); color:var(--muted); }
+.pill.ok { background:#e7f5f0; border-color:#a7d4c8; color:var(--accent); }
+.pill.bad { background:#fde8dc; border-color:#e7b6a0; color:var(--warn); }
+</style>
+</head>
+<body>
+<main>
+  <h1>fasterVLA G2 日报 · 2026-11-30</h1>
+  <p class="sub">h7 · 羽毛球入筒 · urdf05_all · 静态抬 κ + 动态跟随抬 κ · 明细 <a href="./daily-2026-11-30/runs/">runs/</a> · 加速分析 <a href="./vla-speedup-analysis-2026-11-30.html">vla-speedup</a></p>
+
+  <div class="cards">
+    <div class="card"><b>模型</b><span>urdf05_all @8013</span></div>
+    <div class="card"><b>静态甜点</b><span>κ1.8 · soft18 · cyc 3.69s</span></div>
+    <div class="card"><b>动态定稿</b><span>κ1.8 damp2 · 10球全一次 · 3.73s</span></div>
+    <div class="card"><b>上限警示</b><span>κ2.0 高速过冲吓人</span></div>
+  </div>
+
+  <h2 id="tl">1. 今日主线</h2>
+  <div class="box ok">
+    <ul>
+      <li><b>限速口径</b>：分析改为运控 <code>right_arm.yaml</code>（J1–2=3.3，J3–7=5.0）。QP 默认不读这份限速（<code>v_max=+∞</code>）。</li>
+      <li><b>上午</b>：Seek_gatefast / tk16 等找球加速；换 dp005/dp007 后放弃，回 urdf05_all。</li>
+      <li><b>傍晚动态</b>：dyn→dyn_v3（cw3 · contactκ1.2 · soft12 · protect_close），κ1.4 找球偏慢 → 先回静态抬 κ。</li>
+      <li><b>晚间静态</b>：κ1.6 soft18 → κ1.8 soft18 代表场（10 球 · 9×一次）cyc <b>3.69s</b>。κ1.9 / soft12 / leftpin：立桶后压桶，放弃。</li>
+      <li><b>深夜动态抬 κ</b>：κ1.8 dyn_v3 跟随明显快；κ2.0 更快但摆动吓人（搬运 tip util 120%、track_err p95 0.77）。</li>
+      <li><b>路径微阻尼</b>：κ1.8 dyn_v3_damp2（收 lead · cw5 · contactκ1.0 · QP v_max=0.85×MC · 合爪 close_ready=-0.20）。连跑三场稳态；代表场 <b>10 球全一次 · 周期 3.73s</b>。</li>
+    </ul>
+  </div>
+
+  <h2 id="concl">2. 结论</h2>
+  <div class="box ok">
+    <ul>
+      <li><b>静态定稿</b>：<code>h7_k1p8_…_grip_smooth_soft18.yaml</code>（κ=1.8 · soft18）。代表场周期 3.69 &lt; 训练 3.97。</li>
+      <li><b>动态定稿</b>：<code>h7_k1p8_…_dyn_v3_damp.yaml</code>（κ1.8 damp2）。代表场 <code>99bee9</code>：肉眼 10 球全一次，周期 p50 <b>3.73</b>、找球 1.87、搬运 1.88；自动 n=11（#0 开场虚球 hold≈14s）。</li>
+      <li>相对裸 dyn_v3：夹稳与路径抖明显改善；相对首场 damp2（有 OOD）：成功率与周期都更好。</li>
+      <li>κ2.0 裸跑摆动不可接受；QP <code>v_max</code> 已接线。下一步在 damp2 底座上压轮廓（仍 ~16–19mm）或试 κ1.9+v_max。</li>
+    </ul>
+  </div>
+  <div class="box warn">
+    <ul>
+      <li><b>压桶未解</b>：κ1.8/1.9 立桶后左臂继续压；soft12 / leftpin 放弃。</li>
+      <li>首场 damp2（e7aeae）末球找球 5.0s 为分布外；后续两场无此长尾。</li>
+      <li>自动球数常多计 1 个开场虚球，以肉眼进筒为准。</li>
+    </ul>
+  </div>
+
+  <h2 id="static">3. 静态放球 · κ 阶梯</h2>
+  <p class="sub">对照训练 1.77 / 2.07 / 3.97。时间 s p50。现场以肉眼进筒为准。</p>
+  <div class="scroll">
+  <table>
+    <thead>
+      <tr>
+        <th>跑次</th><th>κ</th><th>配置</th><th>现场</th><th>BPM</th>
+        <th>找球</th><th>搬运</th><th>周期</th><th>vs训</th><th>轮廓</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><a href="./daily-2026-11-30/runs/index.html#20261130-184444-8e5fdd-Murdf05all_k14_smooth">184444</a> k14_smooth</td>
+        <td>1.4</td><td>smooth · slack0.12</td>
+        <td>长场混测</td><td>7.2</td>
+        <td>2.28</td><td>2.46</td><td>4.76</td><td>+0.79</td><td class="best">10.4</td>
+      </tr>
+      <tr>
+        <td><a href="./daily-2026-11-30/runs/index.html#20261130-194236-2a64d5-Murdf05all_k16_smooth">194236</a> k16_smooth</td>
+        <td>1.6</td><td>smooth · slack0.12</td>
+        <td><span class="pill bad">桶偏·末球未进</span></td><td>9.1</td>
+        <td>2.23</td><td>2.17</td><td>4.55</td><td>+0.58</td><td>14.1</td>
+      </tr>
+      <tr>
+        <td><a href="./daily-2026-11-30/runs/index.html#20261130-194631-8413bb-Murdf05all_k16_soft18">194631</a> k16_soft18</td>
+        <td>1.6</td><td>smooth · slack0.18</td>
+        <td><span class="pill ok">6 球全一次</span></td><td>10.6</td>
+        <td>2.18</td><td>1.95</td><td>4.21</td><td>+0.24</td><td>13.5</td>
+      </tr>
+      <tr>
+        <td><a href="./daily-2026-11-30/runs/index.html#20261130-195346-0e6bbc-Murdf05all_k18_soft18">195346</a> k18 短</td>
+        <td>1.8</td><td>smooth · soft18</td>
+        <td><span class="pill ok">5 球全一次</span></td><td>9.6</td>
+        <td class="best">1.95</td><td>1.79</td><td>3.73</td><td>−0.24</td><td><span class="pill bad">22.8</span></td>
+      </tr>
+      <tr class="hi">
+        <td><a href="./daily-2026-11-30/runs/index.html#20261130-200738-f69ddd-Murdf05all_k18_soft18_010">200738</a> k18 代表</td>
+        <td>1.8</td><td>smooth · <b>soft18</b></td>
+        <td><span class="pill ok">10 球 · 9×1 / 1×2</span></td><td>14.1*</td>
+        <td>2.05</td><td class="best">1.64</td><td class="best">3.69</td><td class="best">−0.28</td><td>19.0</td>
+      </tr>
+      <tr>
+        <td><a href="./daily-2026-11-30/runs/index.html#20261130-201445-63f739-Murdf05all_k19_soft18">201445</a> k19</td>
+        <td>1.9</td><td>soft18</td>
+        <td><span class="pill bad">压桶·停捡</span></td><td>—</td>
+        <td>—</td><td>8.3†</td><td>—</td><td>—</td><td>—</td>
+      </tr>
+      <tr>
+        <td><a href="./daily-2026-11-30/runs/index.html#20261130-201840-a91a29-Murdf05all_k18_soft12">201840</a> soft12</td>
+        <td>1.8</td><td>slack0.12</td>
+        <td><span class="pill bad">仍压桶</span></td><td>—</td>
+        <td>—</td><td>—</td><td>—</td><td>—</td><td>—</td>
+      </tr>
+      <tr>
+        <td><a href="./daily-2026-11-30/runs/index.html#20261130-202421-fdc82e-Murdf05all_k18_leftpin2">202421</a> leftpin2</td>
+        <td>1.8</td><td>soft12 · pin delay2.5</td>
+        <td><span class="pill bad">立起后仍压 / 放弃</span></td><td>—</td>
+        <td>—</td><td>—</td><td>—</td><td>—</td><td>—</td>
+      </tr>
+    </tbody>
+  </table>
+  </div>
+  <p class="sub">*BPM 按自动 n 虚高（含空抓拆条）。†压桶 hold≈8s，非正常搬运。代表场自动记 12 球；肉眼 10 球。</p>
+
+  <h2 id="dyn">4. 动态跟随 · κ 阶梯</h2>
+  <p class="sub">dyn_v3：cw3 · contactκ1.2 · soft12 · protect_close。damp2：+收 lead · cw5 · contactκ1.0 · v_max0.85×MC · close_ready=-0.20。util = max_i |q̇_i|/LIM。</p>
+  <div class="scroll">
+  <table>
+    <thead>
+      <tr>
+        <th>跑次</th><th>κ</th><th>现场</th><th>BPM</th><th>找球</th><th>搬运</th><th>周期</th>
+        <th>找球 util<br/>p50/p95</th><th>搬运 util<br/>p50/p95</th>
+        <th>EE轮廓</th><th>track_err<br/>p95</th><th>一次</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><a href="./daily-2026-11-30/runs/index.html#20261130-185246-89e22e-Murdf05all_k14_dyn">185246</a> dyn</td>
+        <td>1.4</td><td>初版门控</td><td>8.3</td>
+        <td>3.48</td><td class="best">1.07</td><td>4.84</td>
+        <td>12/52%</td><td>21/74%</td>
+        <td>—</td><td>—</td><td>94%</td>
+      </tr>
+      <tr>
+        <td><a href="./daily-2026-11-30/runs/index.html#20261130-192804-e99410-Murdf05all_k14_dynv3">192804</a> dyn_v3</td>
+        <td>1.4</td><td>长场 n=37</td><td>7.4</td>
+        <td>3.20</td><td>1.34</td><td>7.32</td>
+        <td>11/42%</td><td>17/75%</td>
+        <td class="best">7.1</td><td class="best">0.26</td><td>70%</td>
+      </tr>
+      <tr>
+        <td><a href="./daily-2026-11-30/runs/index.html#20261130-203146-1726ca-Murdf05all_k18_dynv3">203146</a> dyn_v3</td>
+        <td>1.8</td><td>跟随快</td><td>8.7</td>
+        <td>2.71</td><td>2.50</td><td>5.55</td>
+        <td>14/59%</td><td>21/100%</td>
+        <td>11.9</td><td>0.30</td><td>42%</td>
+      </tr>
+      <tr>
+        <td><a href="./daily-2026-11-30/runs/index.html#20261130-210245-16085e-Murdf05all_k18_dynv3">210245</a> dyn_v3</td>
+        <td>1.8</td><td><span class="pill bad">抖·夹不稳</span></td><td>9.5</td>
+        <td class="best">1.81</td><td>2.02</td><td class="best">3.98</td>
+        <td>29/75%</td><td>30/89%</td>
+        <td><span class="pill bad">16.7</span></td><td>0.44</td><td>75%</td>
+      </tr>
+      <tr>
+        <td><a href="./daily-2026-11-30/runs/index.html#20261130-212142-e7aeae-Murdf05all_k18_dynv3_damp2">212142</a> damp2</td>
+        <td>1.8</td><td>首场 · 末球 OOD</td><td>10.8</td>
+        <td>2.03</td><td>1.94</td><td>4.10</td>
+        <td>22/72%</td><td>30/85%</td>
+        <td class="best">13.0</td><td>0.34</td><td>82%</td>
+      </tr>
+      <tr>
+        <td><a href="./daily-2026-11-30/runs/index.html#20261130-212504-fd9f93-Murdf05all_k18_dynv3_damp2">212504</a> damp2</td>
+        <td>1.8</td><td><span class="pill ok">9 球全一次</span></td><td>8.4</td>
+        <td>1.96</td><td>2.04</td><td>3.90</td>
+        <td>27/78%</td><td>32/85%</td>
+        <td>16.3</td><td>0.39</td><td class="best">100%</td>
+      </tr>
+      <tr class="hi">
+        <td><a href="./daily-2026-11-30/runs/index.html#20261130-212832-99bee9-Murdf05all_k18_dynv3_damp2">212832</a> <b>damp2 代表</b></td>
+        <td>1.8</td><td><span class="pill ok">10 球全一次</span></td><td>8.4</td>
+        <td>1.87</td><td>1.88</td><td class="best">3.73</td>
+        <td>25/71%</td><td>26/82%</td>
+        <td>18.6</td><td>0.45</td><td class="best">100%</td>
+      </tr>
+      <tr>
+        <td><a href="./daily-2026-11-30/runs/index.html#20261130-204418-0fdd64-Murdf05all_k20_dynv3">204418</a> dyn_v3</td>
+        <td>2.0</td><td>完整 180s</td><td>9.0</td>
+        <td>2.37</td><td>1.90</td><td>5.09</td>
+        <td>19/70%</td><td>21/82%</td>
+        <td>13.2</td><td>0.55</td><td>56%</td>
+      </tr>
+      <tr>
+        <td><a href="./daily-2026-11-30/runs/index.html#20261130-204957-411036-Murdf05all_k20_dynv3">204957</a> dyn_v3</td>
+        <td>2.0</td><td><span class="pill bad">摆动吓人</span></td><td>7.6</td>
+        <td>2.35</td><td>2.97</td><td>4.91</td>
+        <td>17/66%</td><td><span class="pill bad">25/120%</span></td>
+        <td><span class="pill bad">17.2</span></td><td><span class="pill bad">0.77</span></td>
+        <td>53%</td>
+      </tr>
+    </tbody>
+  </table>
+  </div>
+  <p class="sub">代表场 99bee9：自动 n=11（#0 开场虚球 hold≈14s）；真球 #1–#10 找球 1.51–2.81、周期 3.16–4.59，全部一次。fd9f93 同理 n=10/#0 虚 → 肉眼 9 球。</p>
+
+  <h2 id="next">5. 下一步（基于 99bee9）</h2>
+  <div class="box note">
+    <ul>
+      <li>底座锁定 damp2；优先压 EE 轮廓（代表场仍 18.6mm），可试略收 lead / 提高 <code>w</code> 平滑，或滤截止 2.0→1.7。</li>
+      <li>限速尚有余（找球 util p95≈71%、搬运≈82%）：可小步试 κ1.9 + 同套 v_max/合爪，盯轮廓与一次率。</li>
+      <li>MPC 非优先；压桶另开题。</li>
+    </ul>
+  </div>
+
+  <h2 id="overshoot">6. 高速过冲 / 路径抖</h2>
+  <div class="box note">
+    <ul>
+      <li><b>已做</b>：CLI/YAML 接通 QP <code>v_max_rad_s</code>；damp2 = 0.85×MC + 收 lead + cw5 + 合爪等咬实。</li>
+      <li>相对裸 κ1.8（210245）：一次率与夹稳明显更好；轮廓在成功长场上仍偏高（16–19mm），是下一刀。</li>
+    </ul>
+  </div>
+
+  <h2 id="limit">7. 限速余量</h2>
+  <div class="box note">
+    <ul>
+      <li>LIM=(3.3, 3.3, 5×5)。damp2 代表场：找球 util 25/71%、搬运 26/82% —— 尖峰被削，未再 120%。</li>
+      <li>κ2.0 裸跑后场搬运可到 120% —— 勿默认上。</li>
+    </ul>
+  </div>
+
+  <h2 id="cmd">8. 命令</h2>
+  <div class="box">
+<pre style="margin:0;white-space:pre-wrap;font-family:var(--mono);font-size:12px;"># 静态（κ1.8 soft18）
+fastervla-deploy run \
+  --config configs/deploy/h7_k1p8_qp_phase_lead2_ctrl_0x4_cw8_b6_grip_smooth_soft18.yaml \
+  --mode execute --duration-s 90 --tag Murdf05all_k18_soft18
+
+# 动态定稿（κ1.8 damp2 · 代表 99bee9）
+fastervla-deploy run \
+  --config configs/deploy/h7_k1p8_qp_phase_lead2_ctrl_0x4_cw5_b6_grip_smooth_dyn_v3_damp.yaml \
+  --mode execute --duration-s 90 --tag Murdf05all_k18_dynv3_damp2</pre>
+  </div>
+
+  <p class="footer">2026-11-30 深夜汇总（damp2 代表 99bee9）· 明细 <a href="./daily-2026-11-30/runs/">runs/</a> · <a href="http://www.xiaoanger.com/topics/robot/deploy/execution/daily/">加速日报列表</a></p>
+</main>
+</body>
+</html>

@@ -47,6 +47,7 @@ AUX_TICK_COLUMNS: tuple[tuple[str, int, Any], ...] = (
     ("tracker_solve_ms", 0, np.float32),
     ("sat_excess_rad", 0, np.float32),
     ("grip_gate_hold", 0, np.float32),
+    ("arm_hold", 0, np.float32),
 )
 
 

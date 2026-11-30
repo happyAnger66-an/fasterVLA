@@ -13,6 +13,7 @@ import numpy as np
 from fastervla.core.types import Chunk, Observation, Prefix, TimedChunk
 from fastervla.deploy.client.io.interfaces import RobotPlatform
 from fastervla.deploy.client.estimator import LagStateEstimator, LagStateEstimatorConfig
+from fastervla.deploy.client.arm_hold import ArmHold, ArmHoldConfig
 from fastervla.deploy.client.grip_gate import GripGate, GripGateConfig
 from fastervla.deploy.client.grip_soft import GripSoft, GripSoftConfig
 from fastervla.deploy.client.io.layout import ARM_POLICY_SLICE, COMMAND_INDICES, LayoutMapper
@@ -92,10 +93,24 @@ class InferenceLoopConfig:
     grip_gate_edge_hysteresis: float = 0.06
     # Soft-close (anti-crush) when meas saturates against object (tube hold).
     grip_soft_enable: bool = False
-    grip_soft_close_slack: float = 0.05
-    grip_soft_contact_threshold: float = -0.45
+    grip_soft_close_slack: float = 0.12
+    grip_soft_contact_threshold: float = -0.55
     grip_soft_left: bool = True
     grip_soft_right: bool = False
+    # Freeze selected arm(s) to measured while that side's grip stays closed.
+    arm_hold_enable: bool = False
+    arm_hold_closed_threshold: float = -0.55
+    arm_hold_open_release: float = -0.65
+    arm_hold_left: bool = True
+    arm_hold_right: bool = False
+    arm_hold_body: bool = False
+    arm_hold_freeze_arm: bool = True
+    arm_hold_freeze_arm_settle_s: float = 0.0
+    arm_hold_freeze_arm_engage_delay_s: float = 0.0
+    arm_hold_freeze_arm_still_rad_s: float = 0.0
+    arm_hold_freeze_arm_still_s: float = 0.30
+    arm_hold_hold_grip: bool = False
+    arm_hold_hold_grip_latch_max: float = -0.30
     track_warn_threshold_rad: float = 0.10
     # Path smooth (old soft): ZP DCT on arms before retime; PlanBuffer interp.
     arm_chunk_filter: str = "none"  # none | zero_phase_dct | zero_phase_dct_cross
@@ -141,6 +156,8 @@ class InferenceLoopConfig:
             raise ValueError("grip_gate_open_ready must be < grip_gate_closed_threshold")
         if float(self.grip_gate_close_ready) <= float(self.grip_gate_open_ready):
             raise ValueError("grip_gate_close_ready must be > grip_gate_open_ready")
+        if float(self.arm_hold_open_release) >= float(self.arm_hold_closed_threshold):
+            raise ValueError("arm_hold_open_release must be < arm_hold_closed_threshold")
         filt = str(self.arm_chunk_filter or "none").lower()
         if filt not in ("none", "zero_phase_dct", "zero_phase_dct_cross"):
             raise ValueError(f"unknown arm_chunk_filter {self.arm_chunk_filter!r}")
@@ -192,6 +209,23 @@ class InferenceLoopConfig:
             contact_threshold=float(self.grip_soft_contact_threshold),
             left=bool(self.grip_soft_left),
             right=bool(self.grip_soft_right),
+        )
+
+    def arm_hold_config(self) -> ArmHoldConfig:
+        return ArmHoldConfig(
+            enable=bool(self.arm_hold_enable),
+            closed_threshold=float(self.arm_hold_closed_threshold),
+            open_release=float(self.arm_hold_open_release),
+            left=bool(self.arm_hold_left),
+            right=bool(self.arm_hold_right),
+            hold_body=bool(self.arm_hold_body),
+            freeze_arm=bool(self.arm_hold_freeze_arm),
+            freeze_arm_settle_s=float(self.arm_hold_freeze_arm_settle_s),
+            freeze_arm_engage_delay_s=float(self.arm_hold_freeze_arm_engage_delay_s),
+            freeze_arm_still_rad_s=float(self.arm_hold_freeze_arm_still_rad_s),
+            freeze_arm_still_s=float(self.arm_hold_freeze_arm_still_s),
+            hold_grip=bool(self.arm_hold_hold_grip),
+            hold_grip_latch_max=float(self.arm_hold_hold_grip_latch_max),
         )
 
 
@@ -274,6 +308,7 @@ class InferenceLoop:
         self._mpc = mpc_tracker
         self._estimator = lag_estimator
         self._grip_gate = GripGate(self.config.grip_gate_config())
+        self._arm_hold = ArmHold(self.config.arm_hold_config())
         self._grip_soft = GripSoft(self.config.grip_soft_config())
         tracker = self.config.tracker
         if self._mpc is not None:
@@ -426,6 +461,16 @@ class InferenceLoop:
                     qp_transport_kappa_max=qc.transport_kappa_max,
                     qp_dwell_kappa_max=qc.dwell_kappa_max,
                     qp_dwell_step_rad=float(qc.dwell_step_rad),
+                    qp_v_max_rad_s=(
+                        None
+                        if qc.v_max_rad_s is None
+                        else (
+                            float(qc.v_max_rad_s)
+                            if np.ndim(qc.v_max_rad_s) == 0
+                            else [float(x) for x in np.asarray(qc.v_max_rad_s).reshape(-1)]
+                        )
+                    ),
+                    qp_v_max_scale=qc.v_max_scale,
                 )
             self.recorder.track_warn_threshold_rad = float(cfg.track_warn_threshold_rad)
 
@@ -782,6 +827,10 @@ class InferenceLoop:
                     measured24=measured,
                     now=t_tick0,
                 )
+                # After gate: freeze tube-hold arm without stalling plan (right free).
+                command21 = self._arm_hold.apply(
+                    command21, measured24=measured, now=t_tick0
+                )
                 command21 = self._grip_soft.apply(command21, measured24=measured)
 
                 # Saturate to platform soft limits before send (MPC/Lead may lead past).
@@ -837,6 +886,7 @@ class InferenceLoop:
                             "sat_excess_rad": sat_excess,
                             "grip_gate_hold": int(self._grip_gate.holding),
                             "grip_gate_mode": self._grip_gate.last.mode,
+                            "arm_hold": int(self._arm_hold.holding),
                         },
                     )
 

@@ -19,9 +19,11 @@ from fastervla.deploy.client.io.layout import COMMAND_INDICES
 class GripSoftConfig:
     enable: bool = False
     # How far cmd may lead measured toward more-closed (rad).
-    close_slack: float = 0.05
-    # Only engage when measured is already this closed (contact-ish).
-    contact_threshold: float = -0.45
+    # Larger → firmer bite; 0.05 felt loose on tube, ~0.12–0.15 preferred.
+    close_slack: float = 0.12
+    # Engage when measured is already this closed (or more closed). Use a
+    # slightly-open threshold so borderline tube contact (−0.45-ish) still clamps.
+    contact_threshold: float = -0.55
     # Which command21 grip indices to soften.
     left: bool = True
     right: bool = False

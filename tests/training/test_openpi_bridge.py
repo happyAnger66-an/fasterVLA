@@ -144,11 +144,13 @@ def test_velocity_skip_config_from_limits_dense(tmp_limits_yaml: Path) -> None:
     assert cfg.window == cfg.horizon
 
 
-# 用例: from_limits 带上 fps 后，1.5s 窗口换成帧数
-# 参数: tmp_limits_yaml；fps=30 → window_frames=45
+# 用例: from_limits 优先用 window_frames；否则用 window_s * fps
+# 参数: tmp_limits_yaml；fps=30；window_s=1.5 → 45
 def test_velocity_skip_config_gripper_window_frames(tmp_limits_yaml: Path) -> None:
     limits = load_joint_velocity_limits(tmp_limits_yaml)
+    limits.gripper_no_skip.window_frames = None
     limits.gripper_no_skip.window_s = 1.5
+    limits.gripper_no_skip.mode = "close"
     cfg = VelocitySkipConfig.from_limits(
         limits,
         horizon=8,
@@ -156,6 +158,6 @@ def test_velocity_skip_config_gripper_window_frames(tmp_limits_yaml: Path) -> No
         skip_frames=True,
         fps=30.0,
     )
-    assert cfg.gripper_no_skip_window_s == 1.5
     assert cfg.gripper_no_skip_window_frames == 45
+    assert cfg.gripper_no_skip_mode == "close"
     assert cfg.gripper_no_skip_enabled is True

@@ -42,9 +42,10 @@ CONTACT_WINDOW_S = 10.0 / 30.0
 PHASE_NAMES = ("seek", "grasp", "carry", "place")
 PHASE_FAST_JOINT_RAD_S = 1.0
 PHASE_FAST_EE_MPS = 0.30
-# G2_t2v2_crsB URDF velocity limits for idx61..67_arm_r_joint1..7 (rad/s).
+# G2_t2v2_crsB right-arm velocity limits idx61..67 (rad/s).
+# Source: h7 motion-control model/right_arm.yaml (J1–J2=3.3, J3–J7=5.0).
 # Phase speed uses max_|q̇|; util = max_i(|q̇_i|/vlim_i). Target util≥0.8 on seek/carry.
-G2_ARM_R_VEL_LIMIT_RAD_S: tuple[float, ...] = (3.05, 3.05, 3.76, 3.76, 3.35, 3.35, 3.35)
+G2_ARM_R_VEL_LIMIT_RAD_S: tuple[float, ...] = (3.3, 3.3, 5.0, 5.0, 5.0, 5.0, 5.0)
 VEL_LIMIT_UTIL_TARGET = 0.80
 
 SPEED_BINS_RAD_S: tuple[float, ...] = (0.2, 0.5, 1.0, 2.0, np.inf)
@@ -688,7 +689,7 @@ def control_quality_metrics(
                 "vel_limit_rad_s": list(G2_ARM_R_VEL_LIMIT_RAD_S),
                 "vel_limit_util": "max_i(|q̇_i|/vlim_i); target≥0.8 on seek/carry",
                 "vel_limit_util_target": VEL_LIMIT_UTIL_TARGET,
-                "vel_limit_source": "G2_t2v2_crsB URDF idx61..67_arm_r_joint*",
+                "vel_limit_source": "MC right_arm.yaml idx61..67 (3.3/3.3/5.0×5)",
             },
             "joint": _summarize_phase(
                 phase,

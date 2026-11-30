@@ -76,6 +76,55 @@ def test_run_tag_and_run_id_wire_to_cli() -> None:
     assert args.run_id == "20261125-R2"
 
 
+def test_qp_v_max_rad_s_wires_from_recipe() -> None:
+    lim = [2.8] * 2 + [4.25] * 5
+    v14 = lim + lim
+    d = recipe_to_arg_defaults(
+        {
+            "retimer": {
+                "type": "qp",
+                "v_max_rad_s": v14,
+                "transport_kappa_max": 1.8,
+            },
+            "speed": {"kappa": 1.8, "kappa_max": 2.0, "kappa_min": 1.0},
+        }
+    )
+    assert d["qp_v_max_rad_s"] == v14
+    args = _build_parser(recipe_defaults=d).parse_args(["run"])
+    assert args.qp_v_max_rad_s == v14
+    assert args.qp_transport_kappa_max == 1.8
+
+
+def test_qp_v_max_scale_wires_from_recipe() -> None:
+    d = recipe_to_arg_defaults(
+        {
+            "retimer": {"type": "qp", "v_max_scale": 0.90},
+            "speed": {"kappa": 1.8, "kappa_max": 2.0, "kappa_min": 1.0},
+        }
+    )
+    assert d["qp_v_max_scale"] == 0.90
+    args = _build_parser(recipe_defaults=d).parse_args(
+        ["run", "--qp-v-max-scale", "0.95"]
+    )
+    assert args.qp_v_max_scale == 0.95  # CLI overrides
+
+
+def test_load_dyn_v3_damp_preset() -> None:
+    root = Path(__file__).resolve().parents[2]
+    d = load_run_recipe(
+        root
+        / "configs"
+        / "deploy"
+        / "h7_k1p8_qp_phase_lead2_ctrl_0x4_cw5_b6_grip_smooth_dyn_v3_damp.yaml"
+    )
+    assert d["kappa"] == 1.8
+    assert d["qp_contact_window"] == 5
+    assert d["qp_contact_kappa"] == 1.0
+    assert d["lead_max_lead_rad"] == 0.05
+    assert d["qp_v_max_scale"] == 0.85
+    assert d.get("qp_v_max_rad_s") is None
+
+
 def test_lead_tracker_section_wires_to_cli_dests() -> None:
     d = recipe_to_arg_defaults(
         {

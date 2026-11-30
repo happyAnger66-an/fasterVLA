@@ -6,7 +6,7 @@
 <title>2026-11-28 detail</title>
 <script src="plotly-2.35.2.min.js"></script>
 <style>
-:root { --bg:#f6f4ef; --card:#fffdf8; --ink:#1c1916; --muted:#6b645c; --line:#ddd4c6;
+:root { --bg:#f6f4ef; --card:#fffdf8; --ink:#1c1916; --muted:#6b645c; --line:#ddd4c6; --ok:#0f6b5c; --warn:#9a3412;
   --accent:#0f6b5c; --warn:#9a3412; --hi:#fff3d6;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --sans: "IBM Plex Sans","Noto Sans SC","PingFang SC",sans-serif; }
@@ -29,10 +29,22 @@ th { background:#efe7da; }
 tr.sel { background:var(--hi); }
 tr.click { cursor:pointer; }
 .bad { background:#fde8dc; color:var(--warn); font-weight:600; }
+.best { background:#d8f3e7; color:var(--ok); font-weight:600; }
 .good { background:#d8f3e7; color:var(--accent); font-weight:600; }
+/* 总表「各列最优」分色（同一列同色） */
+.b-bpm { background:#c7e9f5; color:#075985; font-weight:600; }
+.b-first { background:#d8f3e7; color:#0f6b5c; font-weight:600; }
+.b-seek { background:#fde68a; color:#92400e; font-weight:600; }
+.b-carry { background:#fed7aa; color:#9a3412; font-weight:600; }
+.b-cycle { background:#ddd6fe; color:#5b21b6; font-weight:600; }
+.b-lag { background:#e5e7eb; color:#374151; font-weight:600; }
+.b-contour { background:#bbf7d0; color:#166534; font-weight:600; }
+.b-grip { background:#fbcfe8; color:#9d174d; font-weight:600; }
+.b-empty { background:#a7f3d0; color:#065f46; font-weight:600; }
 .scroll { overflow:auto; border:1px solid var(--line); border-radius:10px; }
 .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(310px,1fr)); gap:8px; }
 .plot { background:var(--card); border:1px solid var(--line); border-radius:8px; height:220px; }
+.plot.tallish { height:280px; }
 .plot.tall { height:520px; }
 .plot.mid { height:300px; }
 .three { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
@@ -44,11 +56,11 @@ code { font-family:var(--mono); font-size:0.92em; }
 <body>
 <main>
 <h1>2026-11-28 detail</h1>
-<p class="sub">速度 · 精度 · 稳定性 · 每个 action 期望/实际曲线 · 左右夹爪 EE 3D 轨迹（URDF FK）。生成于 2026-11-28 13:00。</p>
+<p class="sub">速度 · 精度 · 稳定性 · 每个 action 期望/实际曲线 · 左右夹爪 EE 3D 轨迹（URDF FK）。生成于 2026-11-30 11:30。</p>
 
 <h2>全部轮次</h2>
 <div class="scroll"><table id="all"></table></div>
-<p class="note">点击行或用下拉框切换。找球=松→夹，搬运=夹→放，周期=松→松（p50，秒）；lag ms；轮廓/合爪 EE mm。</p>
+<p class="note">点击行或用下拉框切换。找球=松→夹，搬运=夹→放，周期=松→松（p50，秒）；lag ms；轮廓/合爪 EE mm。分色高亮=该列最优（bpm/first 越大越好，其余越小越好；并列均亮）。</p>
 
 <div class="bar"><b>当前轮次</b><select id="sel"></select><span id="status" class="note"></span></div>
 
@@ -56,8 +68,17 @@ code { font-family:var(--mono); font-size:0.92em; }
 
 <h2>1. 速度</h2>
 <div class="scroll"><table id="speed"></table></div>
+<p class="note" id="speedGapNote"></p>
+<div class="scroll"><table id="speedGap"></table></div>
 <h3>逐球</h3>
 <div class="scroll"><table id="balls"></table></div>
+<h3>右臂最快关节速度 vs URDF 限速</h3>
+<p class="note">上图：彩色实线=下发指令里<strong>当前最快关节</strong>的 |q̇|（按阶段着色）· 黑色阶梯线=<strong>该时刻最快关节自己的</strong> URDF 限速（J1–J7 限速分别为 3.05 / 3.05 / 3.76 / 3.76 / 3.35 / 3.35 / 3.35，最快关节一换黑线就跳，不是固定某一关节）· 浅灰线=实测最快 |q̇|。图顶标注每球找球 / 搬运耗时。<br>
+下图：限速利用率 = max<sub>i</sub>(|q̇<sub>i</sub>|/限速<sub>i</sub>)。「离限速最近」和「绝对速度最大」可以不是同一个关节，提速空间看这张。虚线 80% 目标，红线 100%。悬停可看当前最快关节编号。<br>
+下表只统计运动中的帧（|q̇|≥<span id="jsMoving"></span> rad/s），停顿帧不计入；降采样取窗口内最大值。</p>
+<div id="jsSpeed" class="plot tallish"></div>
+<div id="jsUtil" class="plot"></div>
+<div class="scroll"><table id="jsStats"></table></div>
 
 <h2>2. 精度</h2>
 <div class="scroll"><table id="acc"></table></div>
@@ -77,16 +98,28 @@ code { font-family:var(--mono); font-size:0.92em; }
 <div id="eeL" class="grid" style="margin-top:8px"></div>
 
 <h2>6. 左右夹爪 3D 轨迹</h2>
-<p class="note">实线=实测（按阶段着色：找球/夹取/搬运/放球）· 虚线=期望 · ▲合爪 ▼松爪。可拖动旋转、滚轮缩放。</p>
+<p class="note">实线=实测（按阶段着色：找球/夹取/搬运/放球）· 浅灰实线=期望 · ▲合爪 ▼松爪。可拖动旋转、滚轮缩放。</p>
 <div class="three"><div id="p3R" class="plot tall"></div><div id="p3L" class="plot tall"></div></div>
 </main>
 
 <script>
-const MANIFEST = [{"run": "20261128-121412-4e697c-Murdf05g_k10", "tag": "Murdf05g_k10", "kappa": 1.0, "tracker": "lead", "n": 2, "bpm": 3.48804379986179, "first": 1.0, "seek": 13.40000536023581, "carry": 2.3200009280408267, "cycle": 16.640006656292826, "lag": 45.877419532295875, "contour": 8.781302055405156, "grip": 4.152207940967421, "empty": 0, "trace": "完整"}, {"run": "20261128-121613-f30ad2-Murdf05g_k10", "tag": "Murdf05g_k10", "kappa": 1.0, "tracker": "lead", "n": 7, "bpm": 11.650059292912946, "first": 1.0, "seek": 2.6252677498519006, "carry": 1.4101438199204495, "cycle": 4.000407999774325, "lag": 47.33516305041527, "contour": 9.839090376074818, "grip": 4.521505588505561, "empty": 0, "trace": "完整"}, {"run": "20261128-121847-cb51fd-Murdf05g_k10_002", "tag": "Murdf05g_k10_002", "kappa": 1.0, "tracker": "lead", "n": 11, "bpm": 7.333463714577288, "first": 1.0, "seek": 2.4264598500531065, "carry": 1.5809511600346013, "cycle": 4.072450140089131, "lag": 46.62284332972642, "contour": 8.82402358402547, "grip": 3.939784888021819, "empty": 0, "trace": "完整"}, {"run": "20261128-122951-bff733-Murdf05g_k10_grip", "tag": "Murdf05g_k10_grip", "kappa": 1.0, "tracker": "lead", "n": 3, "bpm": 8.63860585147656, "first": 1.0, "seek": 2.0050046115861733, "carry": 1.730003979074354, "cycle": 3.610008303155155, "lag": 47.308072754233685, "contour": 11.106421612757313, "grip": 3.2031240589371697, "empty": 0, "trace": "完整"}, {"run": "20261128-123320-92fc72-Murdf05g_k10_grip2", "tag": "Murdf05g_k10_grip2", "kappa": 1.0, "tracker": "lead", "n": 7, "bpm": 7.921627165715038, "first": 1.0, "seek": 2.937352989638839, "carry": 1.291034193061023, "cycle": 4.2133751571991525, "lag": 49.18651927902087, "contour": 10.227936005355343, "grip": 4.310091195606443, "empty": 0, "trace": "完整"}, {"run": "20261128-123638-cc4f54-Murdf05g_k10_grip3", "tag": "Murdf05g_k10_grip3", "kappa": 1.0, "tracker": "lead", "n": 6, "bpm": 11.388732066733592, "first": 1.0, "seek": 2.6400044881302165, "carry": 1.5250025925752198, "cycle": 3.680006256181514, "lag": 49.51252904491662, "contour": 8.751296198771843, "grip": 4.08357191693147, "empty": 42, "trace": "完整"}, {"run": "20261128-123814-6947c9-Murdf05g_k10_grip3", "tag": "Murdf05g_k10_grip3", "kappa": 1.0, "tracker": "lead", "n": 4, "bpm": 10.812388263253501, "first": 1.0, "seek": 2.370004029116899, "carry": 1.455002473571767, "cycle": 3.640006188179541, "lag": 47.487006641112295, "contour": 10.459290334508664, "grip": 3.5109039811530653, "empty": 0, "trace": "完整"}, {"run": "20261128-124146-4de80b-Murdf05g_k10_grip3_001", "tag": "Murdf05g_k10_grip3_001", "kappa": 1.0, "tracker": "lead", "n": 5, "bpm": 8.051717295620989, "first": 0.8, "seek": 2.285004341400054, "carry": 1.8500035149190808, "cycle": 4.140007865818916, "lag": 47.80871454870734, "contour": 8.87544091993006, "grip": 2.3108409898486806, "empty": 0, "trace": "完整"}];
+const MANIFEST = [{"run": "20261128-121412-4e697c-Murdf05g_k10", "tag": "Murdf05g_k10", "kappa": 1.0, "tracker": "lead", "n": 2, "bpm": 3.48804379986179, "first": 1.0, "seek": 13.40000536023581, "carry": 2.3200009280408267, "cycle": 16.640006656292826, "lag": 45.877419532295875, "contour": 8.781302055405156, "grip": 4.152207940967421, "empty": 0, "trace": "完整"}, {"run": "20261128-121613-f30ad2-Murdf05g_k10", "tag": "Murdf05g_k10", "kappa": 1.0, "tracker": "lead", "n": 7, "bpm": 11.650059292912946, "first": 1.0, "seek": 2.6252677498519006, "carry": 1.4101438199204495, "cycle": 4.000407999774325, "lag": 47.33516305041527, "contour": 9.839090376074818, "grip": 4.521505588505561, "empty": 0, "trace": "完整"}, {"run": "20261128-121847-cb51fd-Murdf05g_k10_002", "tag": "Murdf05g_k10_002", "kappa": 1.0, "tracker": "lead", "n": 11, "bpm": 7.333463714577288, "first": 1.0, "seek": 2.4264598500531065, "carry": 1.5809511600346013, "cycle": 4.072450140089131, "lag": 46.62284332972642, "contour": 8.82402358402547, "grip": 3.939784888021819, "empty": 0, "trace": "完整"}, {"run": "20261128-122951-bff733-Murdf05g_k10_grip", "tag": "Murdf05g_k10_grip", "kappa": 1.0, "tracker": "lead", "n": 3, "bpm": 8.63860585147656, "first": 1.0, "seek": 2.0050046115861733, "carry": 1.730003979074354, "cycle": 3.610008303155155, "lag": 47.308072754233685, "contour": 11.106421612757313, "grip": 3.2031240589371697, "empty": 0, "trace": "完整"}, {"run": "20261128-123320-92fc72-Murdf05g_k10_grip2", "tag": "Murdf05g_k10_grip2", "kappa": 1.0, "tracker": "lead", "n": 7, "bpm": 7.921627165715038, "first": 1.0, "seek": 2.937352989638839, "carry": 1.291034193061023, "cycle": 4.2133751571991525, "lag": 49.18651927902087, "contour": 10.227936005355343, "grip": 4.310091195606443, "empty": 0, "trace": "完整"}, {"run": "20261128-123638-cc4f54-Murdf05g_k10_grip3", "tag": "Murdf05g_k10_grip3", "kappa": 1.0, "tracker": "lead", "n": 6, "bpm": 11.388732066733592, "first": 1.0, "seek": 2.6400044881302165, "carry": 1.5250025925752198, "cycle": 3.680006256181514, "lag": 49.51252904491662, "contour": 8.751296198771843, "grip": 4.08357191693147, "empty": 42, "trace": "完整"}, {"run": "20261128-123814-6947c9-Murdf05g_k10_grip3", "tag": "Murdf05g_k10_grip3", "kappa": 1.0, "tracker": "lead", "n": 4, "bpm": 10.812388263253501, "first": 1.0, "seek": 2.370004029116899, "carry": 1.455002473571767, "cycle": 3.640006188179541, "lag": 47.487006641112295, "contour": 10.459290334508664, "grip": 3.5109039811530653, "empty": 0, "trace": "完整"}, {"run": "20261128-124146-4de80b-Murdf05g_k10_grip3_001", "tag": "Murdf05g_k10_grip3_001", "kappa": 1.0, "tracker": "lead", "n": 5, "bpm": 8.051717295620989, "first": 0.8, "seek": 2.285004341400054, "carry": 1.8500035149190808, "cycle": 4.140007865818916, "lag": 47.80871454870734, "contour": 8.87544091993006, "grip": 2.3108409898486806, "empty": 0, "trace": "完整"}, {"run": "20261128-140509-858271-Murdf05g_k10_grip_soft", "tag": "Murdf05g_k10_grip_soft", "kappa": 1.0, "tracker": "lead", "n": 3, "bpm": 9.369699557544338, "first": 1.0, "seek": 2.5102562707415927, "carry": 1.350137834861016, "cycle": 3.825390532106212, "lag": 48.62717413942707, "contour": 11.30547330754605, "grip": 3.954097320885754, "empty": 0, "trace": "完整"}, {"run": "20261128-141054-0f4ded-Murdf05g_k10_grip_soft_5balls", "tag": "Murdf05g_k10_grip_soft_5balls", "kappa": 1.0, "tracker": "lead", "n": 5, "bpm": 9.06129734753103, "first": 0.6, "seek": 2.335004903605295, "carry": 1.6800035280757584, "cycle": 4.760009996214649, "lag": 49.426054083791485, "contour": 10.59306775185834, "grip": 4.006822908171171, "empty": 0, "trace": "完整"}, {"run": "20261128-141929-ca0189-Murdf05g_k10_grip_soft2", "tag": "Murdf05g_k10_grip_soft2", "kappa": 1.0, "tracker": "lead", "n": 5, "bpm": 9.324618782831827, "first": 1.0, "seek": 2.420005082109128, "carry": 1.4800031080667395, "cycle": 3.9850083686797007, "lag": 47.69410279275507, "contour": 12.251334675946751, "grip": 3.3072258779595325, "empty": 0, "trace": "完整"}, {"run": "20261128-142756-6214f7-Murdf05g_k11_grip", "tag": "Murdf05g_k11_grip", "kappa": 1.1, "tracker": "lead", "n": 8, "bpm": 8.508428258222196, "first": 0.875, "seek": 3.390007458303444, "carry": 1.5900034981423232, "cycle": 5.130011286459194, "lag": 50.00011000447557, "contour": 10.135113633117493, "grip": 3.910033581149424, "empty": 0, "trace": "完整"}, {"run": "20261128-143038-8f8a00-Murdf05g_k11_grip", "tag": "Murdf05g_k11_grip", "kappa": 1.1, "tracker": "lead", "n": 3, "bpm": 10.046466798796096, "first": 1.0, "seek": 2.2754600049438523, "carry": 1.4802992559634731, "cycle": 3.7657612829070786, "lag": 50.3774391565877, "contour": 10.612749530261503, "grip": 2.9731006576478887, "empty": 0, "trace": "完整"}, {"run": "20261128-145532-4044ac-Murdf07g_k10_grip", "tag": "Murdf07g_k10_grip", "kappa": 1.0, "tracker": "lead", "n": 10, "bpm": 9.23258461016041, "first": 0.5, "seek": 2.280006383982254, "carry": 2.8350079379779345, "cycle": 6.210017387951666, "lag": 51.948501913609064, "contour": 13.338737039986947, "grip": 4.915802547445891, "empty": 0, "trace": "完整"}, {"run": "20261128-160818-f58770-Murdf07g_k10_grip_g2", "tag": "Murdf07g_k10_grip_g2", "kappa": 1.0, "tracker": "lead", "n": 8, "bpm": 10.085442320908381, "first": 1.0, "seek": 3.220008049545868, "carry": 1.3450033623103081, "cycle": 4.440011099373805, "lag": 50.00012499294826, "contour": 14.826863868097801, "grip": 5.4909160995438056, "empty": 0, "trace": "完整"}, {"run": "20261128-181302-986e5b-Murdf07g_k10_grip_cw14", "tag": "Murdf07g_k10_grip_cw14", "kappa": 1.0, "tracker": "lead", "n": 9, "bpm": 8.305176531727147, "first": 0.8888888888888888, "seek": 3.5850071700024273, "carry": 1.310002620000887, "cycle": 5.035010070003409, "lag": 48.87764437769189, "contour": 12.78312976924544, "grip": 4.973738611802494, "empty": 0, "trace": "完整"}, {"run": "20261128-182400-f50a24-Murdf07g_k10_grip_cw14s18", "tag": "Murdf07g_k10_grip_cw14s18", "kappa": 1.0, "tracker": "lead", "n": 6, "bpm": 4.000141383930379, "first": 0.8333333333333334, "seek": 2.4700049400016724, "carry": 1.570003140001063, "cycle": 4.020008040002722, "lag": 52.197165232705196, "contour": 9.140265626470995, "grip": 6.690260515734659, "empty": 0, "trace": "完整"}, {"run": "20261128-183724-00d57e-Murdf05g_k10_grip_soft3", "tag": "Murdf05g_k10_grip_soft3", "kappa": 1.0, "tracker": "lead", "n": 6, "bpm": 6.122298061404493, "first": 0.8333333333333334, "seek": 2.5100057724230282, "carry": 1.5950036681333586, "cycle": 4.200009659034549, "lag": 45.12662675406229, "contour": 9.583553925612678, "grip": 4.457837071703267, "empty": 0, "trace": "完整"}, {"run": "20261128-190725-ff8acd-Murdf05all_k10_grip", "tag": "Murdf05all_k10_grip", "kappa": 1.0, "tracker": "lead", "n": 6, "bpm": 10.05007770081061, "first": 1.0, "seek": 2.7300081902212696, "carry": 1.8600055801507551, "cycle": 4.620013860374456, "lag": 45.38372436939839, "contour": 7.89922483745401, "grip": 3.3425534524843528, "empty": 0, "trace": "完整"}, {"run": "20261128-191215-610134-Murdf05all_k11_grip", "tag": "Murdf05all_k11_grip", "kappa": 1.1, "tracker": "lead", "n": 5, "bpm": 9.447893308806126, "first": 1.0, "seek": 2.505007515203033, "carry": 1.800005400145892, "cycle": 4.265012795345683, "lag": 50.00015000405256, "contour": 9.300128572781809, "grip": 2.180069003616687, "empty": 0, "trace": "完整"}, {"run": "20261128-191509-2365f0-Murdf05all_k12_grip", "tag": "Murdf05all_k12_grip", "kappa": 1.2, "tracker": "lead", "n": 8, "bpm": 10.258557272491666, "first": 0.875, "seek": 2.270006810183986, "carry": 1.840005520149134, "cycle": 4.170012510337983, "lag": 55.24422667321711, "contour": 10.329438407370334, "grip": 2.2761507125539984, "empty": 0, "trace": "完整"}, {"run": "20261128-192001-a9e435-Murdf05all_k12_grip", "tag": "Murdf05all_k12_grip", "kappa": 1.2, "tracker": "lead", "n": 5, "bpm": 9.446967742736664, "first": 1.0, "seek": 2.4150072451957385, "carry": 1.7100051301385975, "cycle": 4.120012360333931, "lag": 52.64126484511614, "contour": 10.750531646548083, "grip": 1.7432704450714727, "empty": 0, "trace": "完整"}, {"run": "20261128-192353-990bbe-Murdf05all_k13_grip", "tag": "Murdf05all_k13_grip", "kappa": 1.3, "tracker": "lead", "n": 5, "bpm": 10.227025445582962, "first": 1.0, "seek": 2.3150081023595703, "carry": 1.6700058448986965, "cycle": 4.060014209753717, "lag": 56.838477685567725, "contour": 12.354261036846676, "grip": 1.0495084602599294, "empty": 0, "trace": "完整"}, {"run": "20261128-192910-00b78c-Murdf05all_k13_grip_02", "tag": "Murdf05all_k13_grip_02", "kappa": 1.3, "tracker": "lead", "n": 11, "bpm": 7.33375969017202, "first": 1.0, "seek": 2.960010359820444, "carry": 1.760006159893237, "cycle": 4.670016344716714, "lag": 56.37079817456579, "contour": 10.385518699489412, "grip": 1.8308920770641586, "empty": 0, "trace": "完整"}, {"run": "20261128-193350-508c48-Murdf05all_k13_grip_04", "tag": "Murdf05all_k13_grip_04", "kappa": 1.3, "tracker": "lead", "n": 11, "bpm": 9.559106009481853, "first": 1.0, "seek": 2.505008767348045, "carry": 1.760006159893237, "cycle": 4.335015172237036, "lag": 60.000209996360354, "contour": 10.87952845115207, "grip": 4.676534826559322, "empty": 0, "trace": "完整"}, {"run": "20261128-193801-e9c8a4-Murdf05all_k13_grip_05", "tag": "Murdf05all_k13_grip_05", "kappa": 1.3, "tracker": "lead", "n": 11, "bpm": 9.674859292023715, "first": 1.0, "seek": 2.5000117493618745, "carry": 1.8200085535354447, "cycle": 4.360020490887109, "lag": 57.53252156786905, "contour": 12.029287305224878, "grip": 2.7998158117882874, "empty": 0, "trace": "完整"}, {"run": "20261128-194202-cd95cc-Murdf05all_k14_grip", "tag": "Murdf05all_k14_grip", "kappa": 1.4, "tracker": "lead", "n": 13, "bpm": 10.301486812795178, "first": 0.8461538461538461, "seek": 2.970013958241907, "carry": 1.7200080835609697, "cycle": 5.040023686713539, "lag": 59.35427480562129, "contour": 13.255398936927458, "grip": 4.796148426158336, "empty": 0, "trace": "完整"}, {"run": "20261128-194738-6ad758-Murdf05all_k14_grip_01", "tag": "Murdf05all_k14_grip_01", "kappa": 1.4, "tracker": "lead", "n": 11, "bpm": 9.194250556636074, "first": 1.0, "seek": 3.2750153916640556, "carry": 1.8300086005328922, "cycle": 5.395025355122925, "lag": 62.505585042251646, "contour": 19.14382450230982, "grip": 2.74643423212868, "empty": 0, "trace": "完整"}, {"run": "20261128-200043-e61377-Murdf05all_k13_grip_01", "tag": "Murdf05all_k13_grip_01", "kappa": 1.3, "tracker": "lead", "n": 11, "bpm": 9.327893212977461, "first": 1.0, "seek": 3.165013925921812, "carry": 2.020008887950098, "cycle": 5.1350225938731455, "lag": 52.44703092163043, "contour": 9.894963651933399, "grip": 2.6276297087240286, "empty": 0, "trace": "完整"}, {"run": "20261128-200325-bfa1f0-Murdf05all_k13_grip_02", "tag": "Murdf05all_k13_grip_02", "kappa": 1.3, "tracker": "lead", "n": 11, "bpm": 10.149460379020757, "first": 1.0, "seek": 2.945012957927247, "carry": 1.6800073919584975, "cycle": 4.550020019887597, "lag": 58.577264354798636, "contour": 14.508775944485567, "grip": 3.367089328628528, "empty": 0, "trace": "完整"}, {"run": "20261128-200735-1a69a2-Murdf05all_k14_smooth", "tag": "Murdf05all_k14_smooth", "kappa": 1.4, "tracker": "lead", "n": 10, "bpm": 11.33548991387899, "first": 1.0, "seek": 2.4600108239392284, "carry": 1.6200071279599797, "cycle": 4.130018171897973, "lag": 66.9871450224782, "contour": 17.16996081500985, "grip": 4.503076799756638, "empty": 0, "trace": "完整"}, {"run": "20261128-201344-4ca58b-Murdf05all_k14_smooth", "tag": "Murdf05all_k14_smooth", "kappa": 1.4, "tracker": "lead", "n": 10, "bpm": 6.6667355014515195, "first": 0.4, "seek": 2.780009729831363, "carry": 3.0350106223158946, "cycle": 8.05002817451168, "lag": 58.92158493030016, "contour": 9.158345675901598, "grip": 4.534197476591043, "empty": 0, "trace": "完整"}, {"run": "20261128-201608-abccf2-Murdf05all_k14_smooth", "tag": "Murdf05all_k14_smooth", "kappa": 1.4, "tracker": "lead", "n": 6, "bpm": 3.5545619568034086, "first": 1.0, "seek": 9.52003331942251, "carry": 1.9200067198835313, "cycle": 11.740041089287843, "lag": 60.000209996360354, "contour": 10.968196128071517, "grip": 4.070945647414694, "empty": 0, "trace": "完整"}];
+const SPEED_BENCH = {"train": {"name": "训练 ep174", "seek": 1.77, "carry": 2.07, "cycle": 3.97, "bpm": 11.9, "note": "采集训练标杆"}, "deploy": {"name": "实测 123814 Murdf05g_k10_grip3", "run": "20261128-123814-6947c9-Murdf05g_k10_grip3", "seek": 2.370004029116899, "carry": 1.455002473571767, "cycle": 3.640006188179541, "bpm": 10.812388263253501, "first": 1.0, "note": "manifest 一次成功率≥90% · 周期最短"}};
 const PHASE_COLOR = {seek:"#2563eb", grasp:"#16a34a", carry:"#ea580c", place:"#9333ea"};
 const PHASE_CN = {seek:"找球", grasp:"夹取", carry:"搬运", place:"放球"};
 const f = (v, nd=2) => (v===null||v===undefined||Number.isNaN(v)) ? "—" : Number(v).toFixed(nd);
 const pc = (v) => (v===null||v===undefined) ? "—" : (100*v).toFixed(0)+"%";
+const gapTxt = (g) => {
+  if (!g || g.abs===null||g.abs===undefined) return "—";
+  const sign = g.abs>0 ? "+" : "";
+  return sign+Number(g.abs).toFixed(2)+"s ("+sign+Number(g.pct).toFixed(0)+"%)";
+};
+const gapCls = (g) => {
+  if (!g || g.abs===null||g.abs===undefined) return "";
+  if (g.abs > 0.05) return "bad";
+  if (g.abs < -0.05) return "best";
+  return "";
+};
 const cache = {};
 
 function tableHTML(head, rows) {
@@ -96,14 +129,52 @@ function tableHTML(head, rows) {
       return "<td>"+x+"</td>";}).join("")+"</tr>").join("")+"</tbody>";
 }
 
+function _nums(key) {
+  return MANIFEST.map(r => r[key]).filter(v => v!=null && !Number.isNaN(Number(v))).map(Number);
+}
+function _bestHi(key, mode) {
+  // mode: "max" | "min" — 返回最优值；并列均高亮
+  const xs = _nums(key);
+  if (!xs.length) return null;
+  return mode==="max" ? Math.max(...xs) : Math.min(...xs);
+}
+function _eq(a, b) {
+  if (a==null || b==null) return false;
+  return Math.abs(Number(a)-Number(b)) < 1e-9;
+}
+function _cell(v, text, best, clsBest, clsBad) {
+  if (best!=null && _eq(v, best)) return {v:text, cls:clsBest};
+  if (clsBad) return {v:text, cls:clsBad};
+  return text;
+}
+
 function renderAll(cur) {
   const head = ["run","tag","tracker","κ","n","bpm","first","找球","搬运","周期","lag","轮廓","合爪","empty","trace"];
+  const hi = {
+    bpm: _bestHi("bpm","max"),
+    first: _bestHi("first","max"),
+    seek: _bestHi("seek","min"),
+    carry: _bestHi("carry","min"),
+    cycle: _bestHi("cycle","min"),
+    lag: _bestHi("lag","min"),
+    contour: _bestHi("contour","min"),
+    grip: _bestHi("grip","min"),
+    empty: _bestHi("empty","min"),
+  };
   const rows = MANIFEST.map(r => ({
     cls: "click"+(r.run===cur?" sel":""), attr: ' data-run="'+r.run+'"',
-    c: [r.run, r.tag||"", r.tracker||"", f(r.kappa,2), r.n??"—", f(r.bpm,1),
-        {v:pc(r.first), cls: r.first!=null && r.first<0.9 ? "bad":""},
-        f(r.seek), f(r.carry), f(r.cycle), f(r.lag,0), f(r.contour,1), f(r.grip,1),
-        {v:r.empty??"—", cls: r.empty>0?"bad":""},
+    c: [r.run, r.tag||"", r.tracker||"", f(r.kappa,2), r.n??"—",
+        _cell(r.bpm, f(r.bpm,1), hi.bpm, "b-bpm"),
+        _cell(r.first, pc(r.first), hi.first, "b-first",
+              (r.first!=null && r.first<0.9) ? "bad" : ""),
+        _cell(r.seek, f(r.seek), hi.seek, "b-seek"),
+        _cell(r.carry, f(r.carry), hi.carry, "b-carry"),
+        _cell(r.cycle, f(r.cycle), hi.cycle, "b-cycle"),
+        _cell(r.lag, f(r.lag,0), hi.lag, "b-lag"),
+        _cell(r.contour, f(r.contour,1), hi.contour, "b-contour"),
+        _cell(r.grip, f(r.grip,1), hi.grip, "b-grip"),
+        _cell(r.empty, r.empty??"—", hi.empty, "b-empty",
+              (r.empty>0) ? "bad" : ""),
         {v:r.trace||"—", cls: r.trace==="残缺"?"bad":""}]}));
   const el = document.getElementById("all");
   el.innerHTML = tableHTML(head, rows);
@@ -129,6 +200,32 @@ function renderTables(D) {
     [{c:["找球（松→夹）", ...dist(D.speed.release_to_grasp)]},
      {c:["搬运（夹→放）", ...dist(D.speed.grasp_to_place)]},
      {c:["周期（松→松）", ...dist(D.speed.release_to_release)]}]);
+
+  // gap vs 训练最优（采集 ep174）+ 实测最优（manifest 一次成功率≥90% · 周期最短）
+  const train = (SPEED_BENCH && SPEED_BENCH.train) || {};
+  const deploy = (SPEED_BENCH && SPEED_BENCH.deploy) || {};
+  const curSeek = (D.speed.release_to_grasp||{}).p50;
+  const curCarry = (D.speed.grasp_to_place||{}).p50;
+  const curCycle = (D.speed.release_to_release||{}).p50;
+  const mkGap = (cur, ref) => {
+    if (cur==null || ref==null || Number(ref)===0) return null;
+    const abs = Number(cur)-Number(ref);
+    return {abs, pct: 100*abs/Number(ref)};
+  };
+  const gapRows = [
+    ["找球", curSeek, train.seek, deploy.seek],
+    ["搬运", curCarry, train.carry, deploy.carry],
+    ["周期", curCycle, train.cycle, deploy.cycle],
+  ].map(([lab, cur, tr, dep]) => {
+    const gt = mkGap(cur, tr), gd = mkGap(cur, dep);
+    return {c:[lab, f(cur), f(tr), {v:gapTxt(gt), cls:gapCls(gt)}, f(dep), {v:gapTxt(gd), cls:gapCls(gd)}]};
+  });
+  document.getElementById("speedGap").innerHTML = tableHTML(
+    ["阶段","本场 p50","训练最优","gap","实测最优","gap"], gapRows);
+  document.getElementById("speedGapNote").textContent =
+    "gap = 本场 − 对照（+更慢 / −更快）。训练最优："+(train.name||"ep174")+
+    "（找球 "+f(train.seek)+" / 搬运 "+f(train.carry)+" / 周期 "+f(train.cycle)+"）· 实测最优："+
+    (deploy.name||"—")+"（找球 "+f(deploy.seek)+" / 搬运 "+f(deploy.carry)+" / 周期 "+f(deploy.cycle)+"）";
 
   const seekM = {};
   (D.speed.seek_motion||[]).forEach(m => seekM[m.ball_i] = m);
@@ -235,6 +332,89 @@ function renderEE(S) {
   });
 }
 
+function phaseTraces(S, y, extra) {
+  return Object.keys(PHASE_COLOR).map(ph => {
+    const Y = y.map((v, i) => (S.phase[i]===ph || (i>0 && S.phase[i-1]===ph)) ? v : null);
+    return Object.assign({x:S.t, y:Y, mode:"lines", name:PHASE_CN[ph], line:{color:PHASE_COLOR[ph], width:1.3}, connectgaps:false}, extra||{});
+  });
+}
+
+function ballSegAnnots(balls) {
+  // 每球找球 / 搬运耗时：找球标在图顶第一行，搬运标在第二行，避免重叠。
+  const an = [];
+  (balls||[]).forEach(p => {
+    const i = p.i;
+    if (p.t_grasp!=null && p.release_to_grasp_s!=null && p.release_to_grasp_s>0) {
+      const t0 = p.t_grasp - p.release_to_grasp_s;
+      an.push({x:(t0+p.t_grasp)/2, xref:"x", y:1.12, yref:"paper",
+        text:"#"+i+" 找 "+f(p.release_to_grasp_s),
+        showarrow:false, font:{size:9, color:PHASE_COLOR.seek, family:"sans-serif"},
+        bgcolor:"rgba(255,253,248,0.9)", borderpad:1, yanchor:"middle"});
+    }
+    if (p.t_grasp!=null && p.t_release!=null && p.grasp_to_place_s!=null && p.grasp_to_place_s>0) {
+      an.push({x:(p.t_grasp+p.t_release)/2, xref:"x", y:1.04, yref:"paper",
+        text:"#"+i+" 搬 "+f(p.grasp_to_place_s),
+        showarrow:false, font:{size:9, color:PHASE_COLOR.carry, family:"sans-serif"},
+        bgcolor:"rgba(255,253,248,0.9)", borderpad:1, yanchor:"middle"});
+    }
+  });
+  return an;
+}
+
+function renderJointSpeed(S, balls) {
+  const J = S.jspeed;
+  const ids = ["jsSpeed","jsUtil"];
+  if (!J) {
+    ids.forEach(id => document.getElementById(id).innerHTML = '<p class="note" style="padding:12px">本 run 明细未含关节速度序列，需重新导出。</p>');
+    document.getElementById("jsStats").innerHTML = "";
+    return;
+  }
+  document.getElementById("jsMoving").textContent = f(J.moving_rad_s, 1);
+  const shapes = eventShapes(S);
+  const hover = J.speed.map((v, i) => "最快 J"+J.joint[i]+"  |q̇|="+f(v,2)+"  其限速="+f(J.limit[i],2)+" rad/s  util="+pc(J.util[i]));
+  const limHover = J.limit.map((v, i) => "J"+J.joint[i]+" 限速 "+f(v,2)+" rad/s（当前最快关节）");
+  const sp = phaseTraces(S, J.speed, {text:hover, hoverinfo:"x+text"});
+  if (J.meas_speed) sp.unshift({x:S.t, y:J.meas_speed, mode:"lines", name:"实测", line:{color:"#cbd5e1", width:1}, hoverinfo:"skip"});
+  const limMoving = J.limit.map((v, i) => J.speed[i] >= J.moving_rad_s ? v : null);
+  sp.push({x:S.t, y:limMoving, mode:"lines", name:"当前最快关节的限速",
+    line:{color:"#111827", width:1.4, shape:"hv"}, text:limHover, hoverinfo:"x+text"});
+  const ymax = Math.max(4.5, ...J.speed.filter(v=>v!=null), ...(J.meas_speed||[]).filter(v=>v!=null))*1.05;
+  const an = ballSegAnnots(balls);
+  const leg = {showlegend:true, legend:{orientation:"h", x:0, y:1.22, font:{size:10}}};
+  const d1 = document.getElementById("jsSpeed"), d2 = document.getElementById("jsUtil");
+  Plotly.newPlot(d1, sp, LAYOUT("最快关节 |q̇| vs 其 URDF 限速 (rad/s) · 黑线随最快关节切换",
+    Object.assign({shapes, annotations:an, margin:{l:44,r:8,t:52,b:26},
+      yaxis:{tickfont:{size:9}, rangemode:"tozero", range:[0, ymax]}}, leg)), CFG);
+  const tgt = J.util_target ?? 0.8;
+  const ush = shapes.concat([
+    {type:"line", xref:"paper", x0:0, x1:1, y0:tgt, y1:tgt, line:{color:"#6b7280", width:1, dash:"dash"}},
+    {type:"line", xref:"paper", x0:0, x1:1, y0:1, y1:1, line:{color:"#dc2626", width:1.2}},
+  ]);
+  // 利用率的瓶颈关节可能 ≠ 绝对速度最快关节
+  const uj = J.util_joint || J.joint;
+  const uHover = J.util.map((v, i) => "util="+pc(v)+"  瓶颈 J"+uj[i]+"（|q̇|/限速最大，可≠最快关节）");
+  Plotly.newPlot(d2, phaseTraces(S, J.util, {text:uHover, hoverinfo:"x+text"}),
+    LAYOUT("限速利用率 max(|q̇ᵢ|/限速ᵢ) · 瓶颈关节可与最快关节不同",
+      {shapes:ush, margin:{l:44,r:8,t:36,b:26},
+       yaxis:{tickfont:{size:9}, tickformat:".0%", rangemode:"tozero"}}), CFG);
+  linkX([d1, d2]);
+
+  const P = J.phases||{};
+  const st = (x) => x ? [f(x.p50,2), f(x.mean,2), f(x.p95,2)] : ["—","—","—"];
+  const ust = (x) => x ? [pc(x.p50), pc(x.mean), {v:pc(x.p95), cls: x.p95!=null && x.p95>1 ? "bad" : ""}] : ["—","—","—"];
+  document.getElementById("jsStats").innerHTML = tableHTML(
+    ["阶段","时间占比","最快 |q̇| p50","mean","p95","对应限速 p50","利用率 p50","mean","p95","gap p95","≥80% 占比","瓶颈关节","实测 |q̇| p50/p95"],
+    ["seek","grasp","carry","place","all"].map(k => { const x = P[k]||{};
+      const u95 = x.util && x.util.p95;
+      return {cls: k==="all" ? "sel" : "", c:[
+        k==="all" ? "全程" : '<span style="color:'+PHASE_COLOR[k]+'">●</span> '+PHASE_CN[k],
+        pc(x.time_frac), ...st(x.speed), f(x.limit && x.limit.p50, 2), ...ust(x.util),
+        u95==null ? "—" : {v:pc(1-u95), cls: u95>0.95 ? "bad" : (u95<0.7 ? "best" : "")},
+        pc(x.util_ge_target_frac),
+        x.bottleneck_joint ? "J"+x.bottleneck_joint+" ("+pc(x.bottleneck_share)+")" : "—",
+        x.meas_speed ? f(x.meas_speed.p50,2)+" / "+f(x.meas_speed.p95,2) : "—"]}; }));
+}
+
 function render3D(S) {
   ["R","L"].forEach(side => {
     const div = document.getElementById("p3"+side);
@@ -249,7 +429,7 @@ function render3D(S) {
       }
       traces.push({type:"scatter3d", mode:"lines", x:X, y:Y, z:Z, name:"实测·"+PHASE_CN[ph], line:{color:PHASE_COLOR[ph], width:4}});
     });
-    traces.push({type:"scatter3d", mode:"lines", x:E.ref[0], y:E.ref[1], z:E.ref[2], name:"期望", line:{color:"#9ca3af", width:2, dash:"dash"}});
+      traces.push({type:"scatter3d", mode:"lines", x:E.ref[0], y:E.ref[1], z:E.ref[2], name:"期望", line:{color:"#c4c9d1", width:2}});
     const at = (tq) => { let i = S.t.findIndex(v=>v>=tq); return i<0 ? S.t.length-1 : i; };
     ["t_grasp","t_release"].forEach((key, k) => {
       const X=[],Y=[],Z=[],T=[];
@@ -268,6 +448,8 @@ function render3D(S) {
 }
 
 function loadRun(run) {
+  // Prefer in-memory / previously injected script (file:// friendly). Prefer
+  // fetch when served over http(s).
   if (cache[run]) return Promise.resolve(cache[run]);
   if (window.__DETAIL_CACHE__ && window.__DETAIL_CACHE__[run]) {
     cache[run] = window.__DETAIL_CACHE__[run];
@@ -299,7 +481,7 @@ async function select(run) {
   try {
     const D = await loadRun(run);
     renderTables(D);
-    renderJoints(D.series); renderEE(D.series); render3D(D.series);
+    renderJointSpeed(D.series, (D.speed||{}).per_ball); renderJoints(D.series); renderEE(D.series); render3D(D.series);
     st.textContent = "采样 "+f(D.series.hz,0)+" Hz · "+D.series.t.length+" 点";
     history.replaceState(null, "", "#"+run);
   } catch (e) { st.textContent = "加载失败: "+e; }

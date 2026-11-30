@@ -10,9 +10,11 @@ import pytest
 from fastervla.training.resample.velocity_skip import (
     build_skip_chunk,
     build_skip_chunk_indices,
+    chord_error,
     farthest_legal_index,
     gripper_no_skip_mask,
     is_legal_jump,
+    path_metrics,
 )
 
 
@@ -180,15 +182,32 @@ def test_build_skip_chunk_gathers_joint_rows(
     np.testing.assert_allclose(chunk, constant_speed_traj[indices])
 
 
-# 用例: 夹爪阶跃会在 ±window 内打上 no-skip mask
-# 参数: 帧 10 处 gripper 从 0→1；window=2 → 保护区 [8,12]
+# 用例: close 只护抓；any/open 护放；open 可非对称加长 pre（防扔飞）
+# 参数: 帧 10 处 gripper 0→1（close）；帧 15 处 1→0（open）；window=2
 def test_gripper_no_skip_mask_dilates_events() -> None:
     q = np.zeros((20, 2), dtype=np.float64)
-    q[10:, 1] = 1.0
-    mask = gripper_no_skip_mask(q, grip_dims=[1], delta=0.02, window_frames=2)
+    q[10:15, 1] = 1.0
+    mask = gripper_no_skip_mask(q, grip_dims=[1], delta=0.02, window_frames=2, mode="close")
     assert not mask[7]
     assert bool(np.all(mask[8:13]))
-    assert not mask[13]
+    assert not mask[15]
+    mask_any = gripper_no_skip_mask(q, grip_dims=[1], delta=0.02, window_frames=2, mode="any")
+    assert bool(mask_any[15])
+    # open_pre=4 → [11,17] around open@15; close still ±2 around 10 → [8,12]
+    mask_rel = gripper_no_skip_mask(
+        q,
+        grip_dims=[1],
+        delta=0.02,
+        window_frames=2,
+        mode="any",
+        close_window_frames=2,
+        open_pre_frames=4,
+        open_post_frames=2,
+    )
+    assert bool(np.all(mask_rel[8:13]))  # close band
+    assert bool(np.all(mask_rel[11:18]))  # open pre+post
+    assert not mask_rel[7]
+    assert not mask_rel[18]
 
 
 # 用例: 宽松 v_lim 下，夹爪保护区不可被跨过；无保护时可一步跳过该带
@@ -222,3 +241,46 @@ def test_no_skip_mask_forces_dense_through_gripper_window() -> None:
     assert not skips_over_protect(protected)
     # Protected path must actually enter the band (dense walk), not stop before it.
     assert any(mask[int(i)] for i in protected.tolist())
+
+
+# 用例: 弦误差在直线轨迹上为 0，在折线中间点远离弦时 > 0
+def test_chord_error_zero_on_line_positive_on_corner() -> None:
+    q = np.zeros((5, 1), dtype=np.float64)
+    q[:, 0] = [0.0, 1.0, 2.0, 3.0, 4.0]
+    assert chord_error(q, 0, 4) == 0.0
+    q2 = q.copy()
+    q2[2, 0] = 10.0
+    assert chord_error(q2, 0, 4) > 1.0
+
+
+# 用例: 恒速下 DP 与 greedy 到达同一最远点（无误差/加速度约束）
+def test_dp_matches_greedy_span_on_constant_speed() -> None:
+    q = np.arange(40, dtype=np.float64)[:, None]
+    horizon = 5
+    dt = 1.0 / horizon
+    v_lim = np.asarray([2.0 * horizon], dtype=np.float64)
+    g = build_skip_chunk_indices(q, h0=0, horizon=horizon, v_lim=v_lim, dt=dt, algo="greedy")
+    d = build_skip_chunk_indices(
+        q, h0=0, horizon=horizon, v_lim=v_lim, dt=dt, algo="dp", max_jump=8
+    )
+    assert int(d[-1]) >= int(g[-1])
+    np.testing.assert_array_equal(g, np.asarray([2, 4, 6, 8, 10]))
+
+
+# 用例: 紧 ε 禁止大切弦；DP 不会选误差超限的跳
+def test_dp_respects_chord_eps() -> None:
+    q = np.zeros((20, 1), dtype=np.float64)
+    q[:, 0] = np.arange(20, dtype=np.float64)
+    q[5, 0] = 50.0  # spike → long chord over it has huge err
+    horizon = 4
+    dt = 1.0 / horizon
+    v_lim = np.asarray([100.0], dtype=np.float64)
+    idx = build_skip_chunk_indices(
+        q, h0=0, horizon=horizon, v_lim=v_lim, dt=dt, algo="dp", max_jump=10, eps=0.5
+    )
+    prev = 0
+    for b in idx.tolist():
+        assert chord_error(q, prev, int(b)) <= 0.5 + 1e-9
+        prev = int(b)
+    m = path_metrics(q, idx, h0=0, dt=dt)
+    assert m["err_max"] <= 0.5 + 1e-9

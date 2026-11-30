@@ -198,6 +198,19 @@ def _build_parser(
         help="TimeAxisQP: max |Δq|_∞ (rad) to count a frame as dwell",
     )
     run.add_argument(
+        "--qp-v-max-rad-s",
+        type=float,
+        nargs="+",
+        default=None,
+        help="TimeAxisQP: per-joint arm v_max (rad/s), scalar or 14 values L1-7+R1-7; default uncapped",
+    )
+    run.add_argument(
+        "--qp-v-max-scale",
+        type=float,
+        default=None,
+        help="TimeAxisQP: multiply MC L+R arm limits (or --qp-v-max-rad-s) by this factor, e.g. 0.85",
+    )
+    run.add_argument(
         "--qp-prefix-lock",
         action="store_true",
         help="TimeAxisQP: lock first d_hat+extra frame durations to the old plan at merge",
@@ -325,6 +338,109 @@ def _build_parser(
         action=argparse.BooleanOptionalAction,
         default=False,
         help="Apply soft-close to right gripper. Default off",
+    )
+    run.add_argument(
+        "--arm-hold",
+        dest="arm_hold_enable",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help=(
+            "Opt-in: freeze selected arm to measured while that grip stays closed "
+            "(tube hold). Default off. Override recipe with --arm-hold / --no-arm-hold"
+        ),
+    )
+    run.add_argument(
+        "--arm-hold-closed-threshold",
+        type=float,
+        default=-0.55,
+        help="Engage arm hold when measured grip > this (tube contact)",
+    )
+    run.add_argument(
+        "--arm-hold-open-release",
+        type=float,
+        default=-0.65,
+        help="Release arm hold when measured grip < this (hysteresis)",
+    )
+    run.add_argument(
+        "--arm-hold-left",
+        dest="arm_hold_left",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Freeze left arm while left grip closed. Default on when --arm-hold",
+    )
+    run.add_argument(
+        "--arm-hold-right",
+        dest="arm_hold_right",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="Freeze right arm while right grip closed. Default off",
+    )
+    run.add_argument(
+        "--arm-hold-body",
+        dest="arm_hold_body",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="Also freeze body/waist while any arm is held. Default off",
+    )
+    run.add_argument(
+        "--arm-hold-freeze-arm",
+        dest="arm_hold_freeze_arm",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help=(
+            "While arm-hold engaged: freeze arm joints to measured. "
+            "Disable with --no-arm-hold-freeze-arm for grip-latch-only. Default on"
+        ),
+    )
+    run.add_argument(
+        "--arm-hold-freeze-arm-settle-s",
+        type=float,
+        default=0.0,
+        help=(
+            "If >0 and arm freeze disabled: freeze arm only this many seconds "
+            "after grip engage (seat tube), then free arm with grip still latched"
+        ),
+    )
+    run.add_argument(
+        "--arm-hold-freeze-arm-engage-delay-s",
+        type=float,
+        default=0.0,
+        help=(
+            "If >0 and arm freeze enabled: wait this many seconds after grip "
+            "engage before freezing (finish tube standup), then pin arm"
+        ),
+    )
+    run.add_argument(
+        "--arm-hold-freeze-arm-still-rad-s",
+        type=float,
+        default=0.0,
+        help=(
+            "With arm freeze: require measured arm speed below this (rad/s) "
+            "before pin latches; 0 disables still-gate"
+        ),
+    )
+    run.add_argument(
+        "--arm-hold-freeze-arm-still-s",
+        type=float,
+        default=0.30,
+        help="Seconds the arm must stay still before pin latches",
+    )
+    run.add_argument(
+        "--arm-hold-grip",
+        dest="arm_hold_hold_grip",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help=(
+            "While arm-hold engaged: pin gripper to latch (no open / no crush-out). "
+            "Default off"
+        ),
+    )
+    run.add_argument(
+        "--arm-hold-grip-latch-max",
+        dest="arm_hold_hold_grip_latch_max",
+        type=float,
+        default=-0.30,
+        help="Max more-closed latch while seating (avoid empty crush ≈0)",
     )
     run.add_argument(
         "--prefix-frames",
@@ -818,6 +934,8 @@ def _run_loop(args: argparse.Namespace) -> int:
                     transport_kappa_max=args.qp_transport_kappa_max,
                     dwell_kappa_max=args.qp_dwell_kappa_max,
                     dwell_step_rad=float(args.qp_dwell_step_rad),
+                    v_max_rad_s=args.qp_v_max_rad_s,
+                    v_max_scale=args.qp_v_max_scale,
                 )
             )
             seed_timed = retimer.retime(seed, state=np.asarray(st0.q, dtype=np.float64))
@@ -875,6 +993,33 @@ def _run_loop(args: argparse.Namespace) -> int:
             ),
             grip_soft_left=bool(getattr(args, "grip_soft_left", True)),
             grip_soft_right=bool(getattr(args, "grip_soft_right", False)),
+            arm_hold_enable=bool(getattr(args, "arm_hold_enable", False)),
+            arm_hold_closed_threshold=float(
+                getattr(args, "arm_hold_closed_threshold", -0.55)
+            ),
+            arm_hold_open_release=float(
+                getattr(args, "arm_hold_open_release", -0.65)
+            ),
+            arm_hold_left=bool(getattr(args, "arm_hold_left", True)),
+            arm_hold_right=bool(getattr(args, "arm_hold_right", False)),
+            arm_hold_body=bool(getattr(args, "arm_hold_body", False)),
+            arm_hold_freeze_arm=bool(getattr(args, "arm_hold_freeze_arm", True)),
+            arm_hold_freeze_arm_settle_s=float(
+                getattr(args, "arm_hold_freeze_arm_settle_s", 0.0)
+            ),
+            arm_hold_freeze_arm_engage_delay_s=float(
+                getattr(args, "arm_hold_freeze_arm_engage_delay_s", 0.0)
+            ),
+            arm_hold_freeze_arm_still_rad_s=float(
+                getattr(args, "arm_hold_freeze_arm_still_rad_s", 0.0)
+            ),
+            arm_hold_freeze_arm_still_s=float(
+                getattr(args, "arm_hold_freeze_arm_still_s", 0.30)
+            ),
+            arm_hold_hold_grip=bool(getattr(args, "arm_hold_hold_grip", False)),
+            arm_hold_hold_grip_latch_max=float(
+                getattr(args, "arm_hold_hold_grip_latch_max", -0.30)
+            ),
             execution_prefix_frames=int(args.prefix_frames),
             execution_buffer_frames=int(args.buffer_frames),
             arm_chunk_filter=str(args.arm_chunk_filter),
@@ -932,6 +1077,37 @@ def _run_loop(args: argparse.Namespace) -> int:
                     ),
                     "grip_soft_left": bool(getattr(args, "grip_soft_left", True)),
                     "grip_soft_right": bool(getattr(args, "grip_soft_right", False)),
+                    "arm_hold_enable": bool(getattr(args, "arm_hold_enable", False)),
+                    "arm_hold_closed_threshold": float(
+                        getattr(args, "arm_hold_closed_threshold", -0.55)
+                    ),
+                    "arm_hold_open_release": float(
+                        getattr(args, "arm_hold_open_release", -0.65)
+                    ),
+                    "arm_hold_left": bool(getattr(args, "arm_hold_left", True)),
+                    "arm_hold_right": bool(getattr(args, "arm_hold_right", False)),
+                    "arm_hold_body": bool(getattr(args, "arm_hold_body", False)),
+                    "arm_hold_freeze_arm": bool(
+                        getattr(args, "arm_hold_freeze_arm", True)
+                    ),
+                    "arm_hold_freeze_arm_settle_s": float(
+                        getattr(args, "arm_hold_freeze_arm_settle_s", 0.0)
+                    ),
+                    "arm_hold_freeze_arm_engage_delay_s": float(
+                        getattr(args, "arm_hold_freeze_arm_engage_delay_s", 0.0)
+                    ),
+                    "arm_hold_freeze_arm_still_rad_s": float(
+                        getattr(args, "arm_hold_freeze_arm_still_rad_s", 0.0)
+                    ),
+                    "arm_hold_freeze_arm_still_s": float(
+                        getattr(args, "arm_hold_freeze_arm_still_s", 0.30)
+                    ),
+                    "arm_hold_hold_grip": bool(
+                        getattr(args, "arm_hold_hold_grip", False)
+                    ),
+                    "arm_hold_hold_grip_latch_max": float(
+                        getattr(args, "arm_hold_hold_grip_latch_max", -0.30)
+                    ),
                     "prefix_frames": int(args.prefix_frames),
                     "buffer_frames": int(args.buffer_frames),
                     "arm_chunk_filter": str(args.arm_chunk_filter),
@@ -950,6 +1126,8 @@ def _run_loop(args: argparse.Namespace) -> int:
                     ),
                     "qp_contact_grip_delta": float(args.qp_contact_grip_delta),
                     "qp_transport_kappa_max": args.qp_transport_kappa_max,
+                    "qp_v_max_rad_s": args.qp_v_max_rad_s,
+                    "qp_v_max_scale": args.qp_v_max_scale,
                     "qp_dwell_kappa_max": args.qp_dwell_kappa_max,
                     "qp_dwell_step_rad": float(args.qp_dwell_step_rad),
                     "qp_prefix_lock": bool(args.qp_prefix_lock),
