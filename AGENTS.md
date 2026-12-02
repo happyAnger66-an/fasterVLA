@@ -1,20 +1,20 @@
 # AGENTS.md — fasterVLA
 
-给编码 Agent 的仓库约定。人类向用法见 [README.md](README.md)；架构见 [docs/design.md](docs/design.md)；G2 部署分期见 [docs/deploy-g2-plan.md](docs/deploy-g2-plan.md)；**κ / 约束配置**见 [docs/deploy-config.md](docs/deploy-config.md)；Trace / Metric 见 [docs/trace-design.md](docs/trace-design.md)。
+给编码 Agent 的仓库约定。人类向用法见 [README.md](README.md)；架构见 [docs/design.md](docs/design.md)；G2 部署分期见 [docs/deploy-g2-plan.md](docs/deploy-g2-plan.md)；**κ / 约束配置**见 [docs/deploy-config.md](docs/deploy-config.md)；执行栈实现见 [docs/fastervla-exec-impl.html](docs/fastervla-exec-impl.html)；Trace / Metric 见 [docs/trace-design.md](docs/trace-design.md)；机位步骤见 [scripts/h7/README.md](scripts/h7/README.md)。
 
 ## 边界
 
 - **训练（可写）**：`src/fastervla/training/**`、`configs/training/**`、`tests/training/**`、本文件与 README。
-- **部署（按 `deploy-g2-plan` 分期开放，先测后码）**：
-  - **F0（已完成）**：`core/**`、`deploy/backends/mock.py`、`deploy/client/io/{interfaces,layout,mock_sim}.py`、`deploy/client/loops.py`（同步 1×）、对应 tests。
-  - **F1（已完成）**：`agibot_g2` / `gdk_real` / `openpi_ws` / `runtime` / `deploy.cli shadow`；g2s 真机 shadow 5 min 已跑通（右夹爪健康暂跳过）。
-  - **F2（已完成单测）**：`plan_buffer.py`、`inference_loop.py`、`postprocess/retime.UniformRetimer`、`tracker/lead.py`；对应 tests 全绿。真机 execute 1.0× 对标仍待 g2s。
-  - **F3（已完成单测）**：`postprocess/retime.TimeAxisQP`（+ `box_qp` / `rate_hessian`）；`tests/deploy/test_time_axis_qp.py` 全绿；`run --retimer qp` 可选用。真机 κ=1.2/1.4 对标仍待 g2s。
-  - **Trace + 离线分析（本仓闭环）**：`recorder.py`；`deploy/analysis/`（hf3/hf7、跟踪、r2r，**不依赖** `tools/jitter` / h7_deploy）；`fastervla-deploy shadow|run|analyze`。见 [docs/trace-design.md](docs/trace-design.md)。
-  - **F4（已完成单测 + g2s shadow）**：`LagStateEstimator`；`AcadosMpcTracker` + `arm_mpc_acados`（SQP-RTI；默认 N=8 + cython，约 99 Hz；缺 acados → Lead）。g2s 安装见 `scripts/install_acados_g2s.sh`。流程见 [docs/acados-mpc-tracker.html](docs/acados-mpc-tracker.html)。勿提前写 Contact（F5）。
-  - **F5（下期·先测后码）**：`ContactMonitor`；打开范围以 `deploy-g2-plan` 为准。真机 execute / κ=1.2–1.4 对标仍待 g2s。
-- **禁止改动**：`r-infra/g2_tools/h7_deploy/**`；5090 上已有 openpi websocket 推理服务（只写本仓 client / mock backend）。
+- **部署（h7 真机已跑通；改栈先测后码）**：
+  - **F0–F3（已完成）**：协议 / GDK / openpi_ws / `PlanBuffer` / `UniformRetimer` / `TimeAxisQP` / Lead；h7 execute 常用。
+  - **F3 关节限速**：`retimer.v_max_rad_s` / `v_max_scale` 已接线。口径是运控 MC（J1–2=3.3，J3–7=5.0），**不是** identify URDF 的 3.05/3.76/3.35。常量 `G2_ARM_*_V_MAX_RAD_S` 在 `deploy/postprocess/retime.py`。
+  - **Trace + 离线分析（本仓闭环）**：`recorder.py`；`deploy/analysis/`；`fastervla-deploy shadow|run|analyze|report|detail`。见 [docs/trace-design.md](docs/trace-design.md)。
+  - **F4（已完成；实验路径）**：`LagStateEstimator` + Acados SQP-RTI；默认仍是 Lead。缺 acados → 回退 Lead。见 [docs/acados-mpc-tracker.html](docs/acados-mpc-tracker.html)。
+  - **F5（未做）**：在线 `ContactMonitor`；当前接触护栏靠夹爪命令预知窗（L2 κ_c + L3 收 lead）。
+  - **当前工作点（2026-11-30）**：模型 `urdf05_all` @ `:8013`；静态常用 κ1.4 smooth / κ1.8 soft18；动态定稿 κ1.8 damp2（`v_max_scale=0.85`）。配方在 `configs/deploy/h7_*.yaml`。
+- **禁止改动**：`r-infra/g2_tools/h7_deploy/**`；推理服务只通过机上 `pi05-apex` serve 脚本切换模型，不改 5090 / 不 vendor openpi。
 - **不 vendor openpi / 老栈**：训练走 `openpi_jax_backend`；部署算法按新接口重写，可对照老栈行为单测。
+- **SSH**：h7 用 `agi@192.168.247.7`（本机 `h7` DNS 可能指错地址）。**不要**远程代启 `--mode execute`（须人在现场）。
 
 ## 训练数据流（必须保持）
 
@@ -45,7 +45,7 @@ TrainRecipe YAML
 # 训练单测（无 GPU）
 PYTHONPATH=src python -m pytest tests/training -m "not openpi"
 
-# F0–F4 部署 / core 单测（应全绿；osqp 未装时相关用例 skip）
+# 部署 / core 单测（应全绿；osqp 未装时相关用例 skip）
 PYTHONPATH=src python -m pytest tests/core tests/deploy -q
 
 # dry-run
@@ -60,22 +60,24 @@ JAX_PLATFORMS=cpu PYTHONPATH=src \
   --checkpoint-dir /tmp/ckpt
 ```
 
-入口：`fastervla.training.cli:main`（console script：`fastervla-train`）。
+入口：`fastervla-train`（训练）、`fastervla-deploy`（部署）。
 
 ## 关键文件
 
 | 路径 | 角色 |
 |------|------|
 | `training/resample/velocity_skip.py` | 跳帧核心 |
-| `training/data/limits.py` | YAML `v_max` |
+| `training/data/limits.py` | 训练侧 YAML `v_max` |
 | `training/policy/openpi_bridge.py` | `VelocitySkipConfig` / Actions / 单步协议 |
-| `training/policy/dataset_plan.py` | Recipe → 拉窗计划 |
-| `training/policy/create_dataset.py` | Plan → Dataset（可注入 factory） |
-| `training/policy/openpi_jax_backend.py` | openpi debug 训 N 步 |
 | `training/cli.py` | 训练 CLI |
-| `configs/training/*.yaml` | 训练示例配方 |
-| `docs/deploy-g2-plan.md` | G2 部署硬约束与 F0–F5 |
-| `core/` · `deploy/` | 见 design §4–5；按分期开放 |
+| `deploy/recipe.py` | 部署 YAML → CLI 映射（未知键拒绝） |
+| `deploy/postprocess/retime.py` | TimeAxisQP + MC `G2_ARM_*_V_MAX` |
+| `deploy/client/inference_loop.py` | 异步环 / RTC / 合块门 |
+| `configs/deploy/h7_*.yaml` | h7 真机配方 |
+| `docs/deploy-config.md` | κ / 约束字段 |
+| `docs/fastervla-exec-impl.html` | 执行栈架构 |
+| `docs/deploy-g2-plan.md` | G2 硬约束与 F0–F5 |
+| `scripts/h7/README.md` | 机位 serve / 跑法 |
 
 ## 不要做
 

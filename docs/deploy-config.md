@@ -1,10 +1,11 @@
 # Deploy 配置说明（加速比 κ 与约束）
 
-> 状态：2026-11-24。  
+> 状态：2026-12-02。  
 > **真机入口**：`fastervla-deploy run --config configs/deploy/<recipe>.yaml`（CLI 显式 flag 覆盖配方）。  
-> 下文是与代码对齐的配方格式；**仅 CLI 已接线字段**可写入 YAML（见 `deploy/recipe.py`）。QP 细参等未接线键会被拒绝。
+> 下文是与代码对齐的配方格式；**仅 `deploy/recipe.py` 已映射字段**可写入 YAML，未知键会 KeyError。  
+> 关节限速口径为运控 **MC**（J1–2=3.3，J3–7=5.0 rad/s），不是 identify URDF。
 
-相关：[`deploy-g2-plan.md`](deploy-g2-plan.md) §4.3、[`retime-qp-flow.html`](retime-qp-flow.html)（TimeAxisQP 公式）。
+相关：[`deploy-g2-plan.md`](deploy-g2-plan.md) §4.3、[`retime-qp-flow.html`](retime-qp-flow.html)（TimeAxisQP 公式）、[`fastervla-exec-impl.html`](fastervla-exec-impl.html)（执行栈）。
 
 ---
 
@@ -25,20 +26,24 @@
    - 例：`fps=30, κ=1.2` → `dt_ref≈27.8ms`，需 `dt_min≤27.8≤dt_max`  
    - `κ=2, dt_min=20ms` → `dt_ref≈16.7ms < 20ms` → **拒绝**
 
-**配方速查（推荐）**
+**配方速查（推荐 · 2026-11-30 工作点）**
 
 ```bash
-# h7 正常倍速 soft（4+4 + ZP + pchip）
-fastervla-deploy run --config configs/deploy/h7_soft_1x.yaml
+# κ1.4 smooth · buffer 6
+fastervla-deploy run --config configs/deploy/h7_k1p4_qp_phase_lead2_ctrl_0x4_cw8_b6_grip_smooth.yaml \
+  --mode execute --duration-s 90
 
-# h7 1.8× soft；CLI 覆盖 mode / duration
-fastervla-deploy run --config configs/deploy/h7_soft_1p8.yaml --mode execute --duration-s 30
+# κ1.4 smooth · buffer 8
+fastervla-deploy run --config configs/deploy/h7_k1p4_qp_phase_lead2_ctrl_0x4_cw8_b8_grip_smooth.yaml \
+  --mode execute --duration-s 90
 
-# 默认工作点 M4b（护栏 + 4+4 兼容）
-fastervla-deploy run --config configs/deploy/h7_k1p4_qp_phase_lead2_ctrl.yaml --mode execute
+# κ1.8 soft18（静态更快）
+fastervla-deploy run --config configs/deploy/h7_k1p8_qp_phase_lead2_ctrl_0x4_cw8_b6_grip_smooth_soft18.yaml \
+  --mode execute --duration-s 90
 
-# 同上护栏，合块门 prefix=0（合并后立即下一轮；可用 --prefix-frames 4 切回）
-fastervla-deploy run --config configs/deploy/h7_k1p4_qp_phase_lead2_ctrl_0x4.yaml --mode execute
+# κ1.8 动态 damp2（0.85×MC 关节盒）
+fastervla-deploy run --config configs/deploy/h7_k1p8_qp_phase_lead2_ctrl_0x4_cw5_b6_grip_smooth_dyn_v3_damp.yaml \
+  --mode execute --duration-s 90
 ```
 
 **CLI 速查（无配方时）**
@@ -67,6 +72,8 @@ python -m fastervla.deploy.cli run --mode shadow --kappa 1.4 --retimer qp \
 | `--arm-chunk-filter` | 路径平滑：`none` / `zero_phase_dct` / `zero_phase_dct_cross`（默认 `none`；soft 用 `zero_phase_dct`） |
 | `--arm-filter-cutoff-hz` | ZP 截止频率（默认 `3`） |
 | `--arm-interp` | `PlanBuffer.reference`：`linear` / `pchip`（默认 `linear`；soft 用 `pchip`） |
+| `--qp-v-max-rad-s` | 臂 14 维角速度盒（标量或 14 个数）；`null`=不额外限 |
+| `--qp-v-max-scale` | × MC L+R 限速（或再乘显式 `v_max_rad_s`），如 `0.85` |
 
 软栈对齐路径平滑示例：
 
@@ -75,9 +82,10 @@ python -m fastervla.deploy.cli run --mode shadow \
   --arm-chunk-filter zero_phase_dct --arm-filter-cutoff-hz 3 --arm-interp pchip
 ```
 
-其余 QP 约束（`dt_*`、`v_max_*`、`lambda_*`）**目前只在 `TimeAxisQPConfig` 默认值 / 代码构造处**，CLI 尚未全部暴露；改示例 YAML 或直接在构造 `TimeAxisQPConfig(...)` 时传入。
+已接线的 QP 相关配方键：`contact_*`、`transport_kappa_max`、`dwell_*`、`v_max_rad_s`、`v_max_scale`、`prefix_lock`、`lock_extra_frames`、`buffer_window_enabled`。  
+**仍未接线**（写进 YAML 会 KeyError）：`dt_min_s` / `dt_max_s` / `lambda_*` / `v_max_from_lag` / `solver` 等——继续用 `TimeAxisQPConfig` 代码默认值。
 
-> **注意**：`retimer.prefix_frames`（QP buffer 窗）与 CLI `--prefix-frames`（合块门控）是两套字段；合块节流走 `InferenceLoopConfig.execution_*`。
+> **注意**：`retimer` 里的 buffer 窗字段与 CLI `--prefix-frames` / `--buffer-frames`（合块门控）是两套东西；合块节流走 `InferenceLoopConfig.execution_*`。
 
 ---
 
@@ -113,24 +121,17 @@ speed:
 
 retimer:
   type: qp              # uniform | qp
-  # --- 仅 type=qp 时生效（TimeAxisQPConfig）---
-  dt_min_s: 0.015
-  dt_max_s: 0.08
-  lambda_time: 0.1
-  lambda_acc: 1.0
-  v_max_rad_s: null     # null | 标量 | 长度 14 的列表
-  v_max_from_lag: false
-  lag_tau_s: 0.057
-  lag_gain: 0.25
-  lag_max_lead_rad: 0.06
+  # --- 仅下列键已接线（见 recipe.py）；其余 dt_/lambda_/solver 用代码默认 ---
+  contact_kappa: 1.0
+  contact_window_frames: 8
+  contact_window_scale_kappa: true
+  contact_grip_delta: 0.08
+  transport_kappa_max: 1.4
+  v_max_rad_s: null     # null | 标量 | 长度 14；null=不额外限
+  v_max_scale: null     # 如 0.85 → 0.85×MC(3.3,3.3,5×5)×2 臂
+  prefix_lock: true
+  lock_extra_frames: 2
   buffer_window_enabled: false
-  prefix_frames: 4
-  buffer_frames: 4
-  r2r_default_ms: 100.0
-  buffer_margin_ms: 20.0
-  r2r_window: 30
-  solver: active_set    # active_set | osqp | lbfgsb
-  calibrate_iters: 8
 
 inference:
   control_hz: 100.0
@@ -180,23 +181,15 @@ robot:
 | 字段 | 类型 | 默认 | 含义 |
 |---|---|---|---|
 | `type` | string | `uniform` | `uniform`：匀速；`qp`：TimeAxisQP |
-| `dt_min_s` | float | `0.015` | 单段最短时长（→ 最大速率 `s_max=1/dt_min`） |
-| `dt_max_s` | float | `0.08` | 单段最长时长（→ 最小速率 `s_min=1/dt_max`） |
-| `lambda_time` | float | `0.1` | QP：贴近 `target≈s_ref` 的权重（须 >0） |
-| `lambda_acc` | float | `1.0` | QP：相邻段速度平滑权重 |
-| `v_max_rad_s` | null / float / [14] | `null` | 臂关节角速度上限（rad/s）。`null`=不额外限；标量广播到 14 维 |
-| `v_max_from_lag` | bool | `false` | `true` 时用 soft-lead 导出上限 `max_lead/(gain·τ)` 与显式 `v_max` 取更紧 |
-| `lag_tau_s` | float | `0.057` | 仅 `v_max_from_lag` 时用 |
-| `lag_gain` | float | `0.25` | 同上 |
-| `lag_max_lead_rad` | float | `0.06` | 同上 |
-| `buffer_window_enabled` | bool | `false` | `true`：prefix 后 buffer 窗墙钟 ≥ r2r 预算（老栈 hack；F3 默认关） |
-| `prefix_frames` | int | `4` | buffer 窗起点（模型步） |
-| `buffer_frames` | int | `4` | buffer 窗长度 |
-| `r2r_default_ms` | float | `100` | 样本不足时的 r2r 默认 |
-| `buffer_margin_ms` | float | `20` | 加在 r2r p95 上的余量 |
-| `r2r_window` | int | `30` | 计算 p95 的样本窗长 |
-| `solver` | string | `active_set` | `active_set` / `osqp` / `lbfgsb` |
-| `calibrate_iters` | int | `8` | 外层校准 `target` 的最大迭代 |
+| `contact_kappa` | float | `1.0` | 接触窗内速率上界 = `policy_fps · κ_c` |
+| `contact_window_frames` | int | — | 夹爪事件左右减速窗（帧）；常再 ×κ |
+| `transport_kappa_max` | float | — | 全局速率上界档（搬运） |
+| `v_max_rad_s` | null / float / [14] | `null` | 臂角速度盒。`null`=不额外限；标量广播到 14 维 |
+| `v_max_scale` | null / float | `null` | × MC L+R（`G2_ARM_LR_V_MAX_RAD_S`）；可与 `v_max_rad_s` 同用（先显式盒再 ×scale） |
+| `prefix_lock` | bool | — | 前 `d̂+lock_extra` 帧 dt 锁旧计划 |
+| `lock_extra_frames` | int | — | 前缀锁额外帧 |
+| `buffer_window_enabled` | bool | `false` | `true`：prefix 后 buffer 窗墙钟 ≥ r2r 预算（老栈 hack；默认关） |
+| `dt_*` / `lambda_*` / `solver` | — | 代码默认 | **配方未接线**；改源码 `TimeAxisQPConfig` |
 
 **约束怎么影响加速**
 
@@ -210,9 +203,9 @@ robot:
 
 调参经验：
 
-- 抖 / 啸叫：略降 `kappa`，或收紧 `v_max_rad_s`，或增大 `lambda_acc`
-- 空缓冲 / 等推理：优先 L1（`latency_margin_ms`、`t_infer_min_s`），不要只靠把 `dt_max` 拉大
-- 与老栈 A/B：打开 `buffer_window_enabled: true`
+- 抖 / 过冲：略降 `kappa`，或加 `v_max_scale`（如 0.85×MC），或收 lead / 加宽接触窗
+- 空缓冲 / 等推理：`prefix=0` 时靠 RTC；`prefix>0` 时调 buffer；优先 L1 节流而非乱抬 κ
+- MC util 目标：找球/搬运 \(u_{95}\gtrsim 80\%\)（分析口径与运控一致）
 
 ### 3.3 `inference` — L1 环（`InferenceLoopConfig`）
 
@@ -253,7 +246,7 @@ robot:
 
 | 段 | 要点 |
 |---|---|
-| `policy.host/port` | 5090 openpi websocket（默认 `10.42.1.201:8013`） |
+| `policy.host/port` | 推理 websocket（h7 本机默认 `127.0.0.1:8013`） |
 | `policy.prompt` | 与 server metadata 校验一致 |
 | `run.mode` | 默认 `shadow`；`execute` 需 TTY |
 | `run.flush_every_s` | Trace 周期落盘；`0` 只在结束写 |
@@ -286,30 +279,26 @@ speed: { kappa: 1.0, kappa_max: 2.0, kappa_min: 1.0 }
 retimer: { type: uniform }
 ```
 
-**提速 + QP（1.2×）**
-
-```yaml
-speed: { kappa: 1.2, kappa_max: 2.0, kappa_min: 1.0 }
-retimer:
-  type: qp
-  dt_min_s: 0.015
-  dt_max_s: 0.08
-  v_max_rad_s: 2.0          # 可按关节再拆成 14 维
-  v_max_from_lag: false
-  buffer_window_enabled: false
-```
-
-**更猛（1.4×）仍卡在物理盒内**
+**提速 + QP（1.4× smooth 骨架）**
 
 ```yaml
 speed: { kappa: 1.4, kappa_max: 2.0, kappa_min: 1.0 }
 retimer:
   type: qp
-  # 确认 1/(30*1.4)≈23.8ms ∈ [dt_min, dt_max]
-  dt_min_s: 0.015
-  dt_max_s: 0.08
-  lambda_acc: 1.0
-  v_max_rad_s: 2.0
+  contact_kappa: 1.0
+  contact_window_frames: 8
+  transport_kappa_max: 1.4
+  prefix_lock: true
+  lock_extra_frames: 2
+  # v_max_scale: 0.85   # 可选：×MC 削尖峰（动态 damp 常用）
+```
+
+**动态 damp 关节盒**
+
+```yaml
+retimer:
+  type: qp
+  v_max_scale: 0.85    # 0.85 × (3.3,3.3,5×5)×L+R
 ```
 
 ---
@@ -318,13 +307,14 @@ retimer:
 
 | 项 | 状态 |
 |---|---|
-| `fastervla-deploy run --config xxx.yaml` | **已接线**（`deploy/recipe.py` → argparse defaults；仅 CLI 字段） |
-| TimeAxisQP 细参（`dt_*` / `v_max_*` / `lambda_*`）进 YAML | 未接线；写进配方会 KeyError |
-| `lead_tracker` 段 | **已接线**（→ CLI `--lead-*` → `InferenceLoopConfig` → `LeadTrackerConfig`） |
-| `retimer.dwell_kappa_max` | **已接线**（远离接触的近静止帧钉到更高倍速；`fastervla-deploy report` 汇总球周期） |
-| `safety` 在线按 r2r P99 自动降 `kappa` | 未实现（方案有，`safety.py` 缺） |
-| Contact（F5） | 未实现 |
-| acados 系统库 | `pip install 'fastervla[mpc]'` 只装 Python 包；还需本机编译/安装 [acados](https://docs.acados.org) 并设置 `ACADOS_SOURCE_DIR`。未装齐时 `AcadosMpcTracker` 自动降级 Lead |
+| `fastervla-deploy run --config xxx.yaml` | **已接线**（`deploy/recipe.py` → argparse；仅映射表字段） |
+| `retimer.v_max_rad_s` / `v_max_scale` | **已接线**（CLI `--qp-v-max-rad-s` / `--qp-v-max-scale`；MC 常量在 `retime.py`） |
+| `retimer` 接触窗 / transport / dwell / prefix_lock | **已接线** |
+| `dt_*` / `lambda_*` / `v_max_from_lag` / `solver` 进 YAML | **未接线**；写进配方会 KeyError |
+| `lead_tracker` / `grip_gate` / `grip_soft` | **已接线** |
+| `safety` 在线按 r2r P99 自动降 `kappa` | 未实现 |
+| Contact（F5）在线检测 | 未实现（现用夹爪命令预知窗） |
+| acados 系统库 | `pip install 'fastervla[mpc]'` 只装 Python；还需本机 acados。未装齐时 MPC → Lead |
 | 训练配方 `configs/training/*.yaml` | 另一套，见训练 README / recipe |
 
 ---
